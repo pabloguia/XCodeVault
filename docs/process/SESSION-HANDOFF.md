@@ -3,7 +3,8 @@
 Starting point for a new session. Project at `~/projects/XCodeVault`, public at
 `github.com/pabloguia/XCodeVault` since 2026-09-18.
 
-> **State verified 2026-12-13, against `origin/main` at `68e7b61`.** Point-in-time — re-verify before acting, including what is
+> **State verified 2026-12-13 evening, against `origin/main` at `7942d0c` (#77 merged; Dependabot #78 under review on
+> `cursor/deps-github-actions-95b1`).** Point-in-time — re-verify before acting, including what is
 > written here. When you finish an item, update this page along with `STATUS.md`. Git, CI and the issue tracker were
 > re-read that day. Disk and runtime numbers below were not: the 2026-10-25 machine section is still the last measurement,
 > and a number from that night is not today's free space.
@@ -25,16 +26,16 @@ Starting point for a new session. Project at `~/projects/XCodeVault`, public at
 4. `docs/architecture/COMPATIBILITY_MATRIX.md` — the entries from "E20" to the end of the file.
 5. `docs/adr/0020-dependency-updates-are-proposed.md` — Dependabot proposes, it does not merge, and it has not bumped a major.
 
-## Where things stand (2026-12-13)
+## Where things stand (2026-12-13 evening)
 
-Nothing was in flight on `main`: no open pull request, one open issue (#30). CI and Sonar on `68e7b61` are green (2026-11-20). The product is unchanged from the October description below: accounting, cleanup of regenerable data, the Runtime Library flow, disconnect safety, and the SwiftUI app. H20 is not product (ADR-0019, option A).
+`main` is at `7942d0c` (#77: Dependabot config + ADR-0020 + STATUS refresh). Open: issue #30 (Part F — needs the operator), and the Actions majors from Dependabot #78 applied for review on `cursor/deps-github-actions-95b1` (Sonar skips `dependabot[bot]` because repository secrets are not in that actor's store). The product is unchanged from the October description below: accounting, cleanup of regenerable data, the Runtime Library flow, disconnect safety, and the SwiftUI app. H20 is not product (ADR-0019, option A).
 
 Two corrections to that October text:
 
 - **Do not run Part F on the draft `v0.3.0-rc.2`.** That draft is from 2026-10-17. `main` has since taken #68 and #69. Cut a candidate from current `main` first. ADR-0016 still keeps the helper out of a published release until Part F passes.
 - **Issue #30's title is the gap. Its body is not.** The body still says no XPC client exists, which was true when it was filed and stopped being true once the client landed. What has not run is Part F (`createVaultDirectory` under TCC, and an update over an older daemon). The body was left as filed; this page and `STATUS.md` are the correction.
 
-The same day: vulnerability alerts were turned on, `.github/dependabot.yml` was added (ADR-0020), and the helper-invariants mutation test stopped treating a torn `Package.swift` read as a missed bypass (CI run 44668385804). Automated security fixes stay off.
+Earlier the same day: vulnerability alerts were turned on, `.github/dependabot.yml` was added (ADR-0020), and the helper-invariants mutation test stopped treating a torn `Package.swift` read as a missed bypass (CI run 44668385804). Automated security fixes stay off.
 
 ## Overnight 2026-10-30/31 (unattended; report in `.superpowers/sdd/RELATORIO-noite-2026-10-30.md`)
 

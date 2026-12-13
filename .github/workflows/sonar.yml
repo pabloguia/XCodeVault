@@ -50,7 +50,15 @@ jobs:
     # GitHub withholds secrets from workflows triggered by a fork's pull request, so this job cannot
     # authenticate there. Skipping it is honest; letting it run and fail would train everyone to
     # ignore a red check on exactly the contributions that get the least scrutiny.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    #
+    # Dependabot pull requests are the same shape for a different reason: repository secrets are not
+    # in that actor's secret store unless copied under Settings → Secrets → Dependabot. Without
+    # SONAR_TOKEN the scanner reports "Not authorized or organization not found" (PR #78, 2026-12-13)
+    # and paints the Actions bump red for an auth gap, not for the pin change under review. Skip it
+    # here; a human or agent branch that carries the same pins still runs Sonar with the real token.
+    if: >
+      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+      && github.actor != 'dependabot[bot]'
     env:
       PROJECT_KEY: pabloguia_XCodeVault
       # The floor the verification asserts. The project is ~6100 lines of Swift; this is set well
@@ -86,7 +94,7 @@ jobs:
       # under-tested" from "the import silently produced nothing", which render identically as 0%.
       MIN_COVERAGE: "60"
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Sonar needs full history to attribute issues to commits and to work out "new code".
           fetch-depth: 0
@@ -117,14 +125,14 @@ jobs:
         # Analyses running on a Java runtime below 21 stopped being supported on 2026-07-20. The
         # scanner ships its own JRE, so this is insurance against a runner image that resolves an
         # older one first, not a requirement.
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
       - name: Scan
         # No `continue-on-error`. It was here, and it is why four runs that measured almost nothing
         # reported success.
-        uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6.0.0
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       - name: Verify the analysis actually happened
