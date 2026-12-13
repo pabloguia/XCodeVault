@@ -150,10 +150,30 @@ target_deps() {
 
 # Every target name the manifest declares, so a typo in a rule below is a violation rather than a
 # silent no-match.
-declared_targets=$(code_of "$MANIFEST" | awk '
+#
+# The assignment's status is checked. `set -o pipefail` is on and `set -e` is not, so a sed or awk
+# that dies mid-file would otherwise leave a partial name list in the variable, and the loop below
+# would report one target absent — a refusal, but it names a target the file still declares. CI run
+# 44668385804 (macos-26-intel, 2026-11-20) hit that shape: one mutation copy said
+# `XCodeVaultHelperCore` was missing while the other copies of the same manifest parsed clean.
+# A failed pipeline refuses here, before any rule runs. A parse that exits 0 but drops a name
+# (opener count != name count) refuses the same way: a torn file is not a layout change.
+if ! declared_targets=$(code_of "$MANIFEST" | awk '
     /\.(executableTarget|testTarget|target)\(/ { intarget = 1; next }
     intarget && match($0, /name: *"[^"]+"/) { print substr($0, RSTART + 7, RLENGTH - 8); intarget = 0 }
-')
+'); then
+    echo "helper invariants: reading $MANIFEST failed; refusing to report ok" >&2
+    exit 2
+fi
+# `grep -c` prints 0 and exits 1 when nothing matches. `|| true` keeps that 0; the comparison
+# still refuses. Both counts are taken from `code_of`, so a comment that mentions a target opener
+# is not an opener.
+opener_count=$(code_of "$MANIFEST" | grep -cE '\.(executableTarget|testTarget|target)\(' || true)
+name_count=$(printf '%s\n' "$declared_targets" | grep -c . || true)
+if [ "$opener_count" -lt 1 ] || [ "$opener_count" != "$name_count" ]; then
+    echo "helper invariants: $MANIFEST has $opener_count target opener(s) and $name_count parsed name(s). A torn read or a parser that skipped a name. Refusing to report ok" >&2
+    exit 2
+fi
 for required in XCodeVaultHelper XCodeVaultHelperCore XCodeVaultHelperProtocol XCodeVaultHelperClient; do
     printf '%s\n' "$declared_targets" | grep -qx "$required" \
         || { echo "helper invariants: $MANIFEST declares no target named $required; the parse is wrong or the layout changed. Refusing to report ok" >&2; exit 2; }

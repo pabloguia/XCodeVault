@@ -1,0 +1,37 @@
+# Proposes dependency updates. It does not merge them.
+#
+# GitHub Actions stay pinned by commit SHA (issue #19). Dependabot updates the SHA and the
+# version comment together; a major is a review, not something this file applies.
+# The Swift pin is Package.resolved. One package today: swift-argument-parser.
+#
+# Vulnerability alerts are a repository setting, recorded in ADR-0020. This file is the
+# version-update half. Automated security fixes stay off, so an alert does not open a PR
+# on its own.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - ci
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: swift
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    labels:
+      - ci
+    commit-message:
+      prefix: chore
+      include: scope

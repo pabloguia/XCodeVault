@@ -3,8 +3,10 @@
 Starting point for a new session. Project at `~/projects/XCodeVault`, public at
 `github.com/pabloguia/XCodeVault` since 2026-09-18.
 
-> **State verified 2026-10-25 01:16 (-03).** Point-in-time — re-verify before acting, including what is
-> written here. When you finish an item, update this page along with `STATUS.md`.
+> **State verified 2026-12-13, against `origin/main` at `68e7b61`.** Point-in-time — re-verify before acting, including what is
+> written here. When you finish an item, update this page along with `STATUS.md`. Git, CI and the issue tracker were
+> re-read that day. Disk and runtime numbers below were not: the 2026-10-25 machine section is still the last measurement,
+> and a number from that night is not today's free space.
 >
 > **A number measured inside a transient window is not state** (2026-09-16, twice in one day).
 > Measure twice, separated in time, before writing one here — and name who measured it: the
@@ -21,6 +23,18 @@ Starting point for a new session. Project at `~/projects/XCodeVault`, public at
    **H14** from "E6b variant B … fixed BEFORE the run" to the end of H14 (the E6b pre-registration
    and its result).
 4. `docs/architecture/COMPATIBILITY_MATRIX.md` — the entries from "E20" to the end of the file.
+5. `docs/adr/0020-dependency-updates-are-proposed.md` — Dependabot proposes, it does not merge, and it has not bumped a major.
+
+## Where things stand (2026-12-13)
+
+Nothing was in flight on `main`: no open pull request, one open issue (#30). CI and Sonar on `68e7b61` are green (2026-11-20). The product is unchanged from the October description below: accounting, cleanup of regenerable data, the Runtime Library flow, disconnect safety, and the SwiftUI app. H20 is not product (ADR-0019, option A).
+
+Two corrections to that October text:
+
+- **Do not run Part F on the draft `v0.3.0-rc.2`.** That draft is from 2026-10-17. `main` has since taken #68 and #69. Cut a candidate from current `main` first. ADR-0016 still keeps the helper out of a published release until Part F passes.
+- **Issue #30's title is the gap. Its body is not.** The body still says no XPC client exists, which was true when it was filed and stopped being true once the client landed. What has not run is Part F (`createVaultDirectory` under TCC, and an update over an older daemon). The body was left as filed; this page and `STATUS.md` are the correction.
+
+The same day: vulnerability alerts were turned on, `.github/dependabot.yml` was added (ADR-0020), and the helper-invariants mutation test stopped treating a torn `Package.swift` read as a missed bypass (CI run 44668385804). Automated security fixes stay off.
 
 ## Overnight 2026-10-30/31 (unattended; report in `.superpowers/sdd/RELATORIO-noite-2026-10-30.md`)
 
@@ -82,13 +96,20 @@ The last two pieces of research, in one paragraph each:
   before anything that boots or mounts. `test-common.sh`'s "an ordinary directory passes the target
   guard" fails whenever a device is booted — that is the guard working, not a regression.
 
-## What to do, in priority order (2026-10-31; #72 merged since)
+## What to do, in priority order (2026-12-13)
+
+1. **Cut a release candidate from current `main`, then #30, Part F** on that build, with the operator at the Mac. This gates 0.3.0. Not the October draft.
+2. **The real-window checks** in STATUS "Open items" 2 (R3, R6, R7, R8, S4).
+3. **pt-BR, read by the operator.** The other three languages stay `needs_review`. E21's edges stay optional.
+
+## What to do, in priority order (2026-10-31; #72 merged since) — history
 
 1. **#30, Part F** — the helper live from the runbook, with the operator at the Mac (unchanged; gates 0.3.0).
 2. **The real-window checks** in STATUS "Open items" 2 (R3, R6, R7, R8, S4), and the native review of the
    translations (item 3).
 3. Optional: the two follow-ups #68 and #69 recorded (a block-level vault clone; an external boot disk with no volume
-   list), and item 13 (a seam in `DiskUsage` to pin the `CoreSimulator/Images` nested mount).
+   list), and item 13 (a seam in `DiskUsage` to pin the `CoreSimulator/Images` nested mount). Item 13 was done
+   2026-11-19 (#75). The two follow-ups are in `docs/process/KNOWN-ISSUES-AT-PUBLICATION.md`.
 
 ## What to do, in priority order — as of 2026-10-25 (history)
 

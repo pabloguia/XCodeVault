@@ -7,8 +7,8 @@ import XCTest
 /// Each mutation copies the files the script reads into its own temporary directory, applies one change, and runs the
 /// script there: a rule is only as good as the mutation it is shown to catch. The unmutated copy must pass first, or
 /// every "caught" below would prove nothing. The table includes every bypass the helper-security reviews' harnesses
-/// (`mut.py`, fix round 1; `mut2.py`, fix round 2) found passing. Runs `/bin/bash` on copies only, several at a time;
-/// it reads nothing of this Mac's state.
+/// (`mut.py`, fix round 1; `mut2.py`, fix round 2) found passing. Runs `/bin/bash` on copies only, at most four at a
+/// time, from one template that has already passed. It reads nothing of this Mac's state.
 ///
 /// **A tripwire, not the control.** A source lint cannot prove the absence of every encoding of a forbidden call; the
 /// mandatory helper-security review is the control (ADR-0014).
@@ -227,11 +227,15 @@ final class R8HelperInvariantsTests: XCTestCase {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     }
 
-    private static func copyTree() throws -> URL {
+    /// Copies the files the script reads. `source` defaults to the repository; the mutation run
+    /// copies from one template that has already passed, so a torn read of the live tree is not
+    /// fanned out into every iteration.
+    private static func copyTree(from source: URL? = nil) throws -> URL {
+        let base = source ?? repo
         let root = URL(fileURLWithPath: NSTemporaryDirectory() + "xcv-r8-inv-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         for item in ["Package.swift", "Sources", "scripts", "Resources"] {
-            try FileManager.default.copyItem(at: repo.appendingPathComponent(item), to: root.appendingPathComponent(item))
+            try FileManager.default.copyItem(at: base.appendingPathComponent(item), to: root.appendingPathComponent(item))
         }
         return root
     }
@@ -239,6 +243,7 @@ final class R8HelperInvariantsTests: XCTestCase {
     private static func runScript(in root: URL) throws -> (status: Int32, output: String) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.currentDirectoryURL = root
         p.arguments = [root.appendingPathComponent("scripts/helper-invariants.sh").path]
         let pipe = Pipe()
         p.standardOutput = pipe
@@ -250,23 +255,36 @@ final class R8HelperInvariantsTests: XCTestCase {
     }
 
     /// Nil when the mutation was caught; otherwise why not.
-    private static func outcome(_ m: Mutation) -> String? {
-        do {
-            let root = try copyTree()
-            defer { try? FileManager.default.removeItem(at: root) }
-            let url = root.appendingPathComponent(m.file)
-            let s = try String(contentsOf: url, encoding: .utf8)
-            guard let range = s.range(of: m.old) else { return "anchor missing in \(m.file): \(m.old)" }
-            try s.replacingCharacters(in: range, with: m.new).write(to: url, atomically: true, encoding: .utf8)
-            if let extra = m.appendToService {
-                let svc = root.appendingPathComponent(service)
-                try (String(contentsOf: svc, encoding: .utf8) + extra).write(to: svc, atomically: true, encoding: .utf8)
+    ///
+    /// Exit 2 is the checker refusing to evaluate (a torn copy, a pipeline that died), not a bypass.
+    /// A bypass exits 0, or 1 without `VIOLATION`. CI run 44668385804 (macos-26-intel, 2026-11-20)
+    /// reported one mutation "not caught" because its copy of `Package.swift` parsed without
+    /// `XCodeVaultHelperCore`; the other copies of the same manifest passed. That attempt is retried
+    /// once, from the template. A second refusal stands.
+    private static func outcome(_ m: Mutation, from template: URL) -> String? {
+        for attempt in 1...2 {
+            do {
+                let root = try copyTree(from: template)
+                defer { try? FileManager.default.removeItem(at: root) }
+                let url = root.appendingPathComponent(m.file)
+                let s = try String(contentsOf: url, encoding: .utf8)
+                guard let range = s.range(of: m.old) else { return "anchor missing in \(m.file): \(m.old)" }
+                try s.replacingCharacters(in: range, with: m.new).write(to: url, atomically: true, encoding: .utf8)
+                if let extra = m.appendToService {
+                    let svc = root.appendingPathComponent(service)
+                    try (String(contentsOf: svc, encoding: .utf8) + extra).write(to: svc, atomically: true, encoding: .utf8)
+                }
+                let r = try runScript(in: root)
+                if r.status == 1 && r.output.contains("VIOLATION") { return nil }
+                if r.status == 2, attempt == 1 { continue }
+                if r.status == 2 { return "checker refused twice (status 2):\n\(r.output)" }
+                return "not caught (status \(r.status)):\n\(r.output)"
+            } catch {
+                if attempt == 1 { continue }
+                return "\(error)"
             }
-            let r = try runScript(in: root)
-            return r.status == 1 && r.output.contains("VIOLATION") ? nil : "not caught (status \(r.status)):\n\(r.output)"
-        } catch {
-            return "\(error)"
         }
+        return "checker refused twice"
     }
 
     func testTheTreeAsItIsPasses() throws {
@@ -277,14 +295,51 @@ final class R8HelperInvariantsTests: XCTestCase {
         XCTAssertTrue(r.output.contains("helper invariants: ok"), r.output)
     }
 
-    func testEveryMutationIsCaught() {
+    func testEveryMutationIsCaught() throws {
+        // One verified template, then a bounded fan-out. Unbounded `concurrentPerform` on the
+        // macos-26-intel runner (3–4 cores, run 44668385804) spent 589s and tore one manifest copy.
+        let template = try Self.copyTree()
+        defer { try? FileManager.default.removeItem(at: template) }
+        let baseline = try Self.runScript(in: template)
+        XCTAssertEqual(baseline.status, 0, baseline.output)
+
         let lock = NSLock()
         nonisolated(unsafe) var misses: [String] = []
-        DispatchQueue.concurrentPerform(iterations: Self.mutations.count) { i in
-            let m = Self.mutations[i]
-            if let why = Self.outcome(m) { lock.withLock { misses.append("\(m.name): \(why)") } }
+        let parallelism = max(1, min(4, ProcessInfo.processInfo.activeProcessorCount))
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = parallelism
+        let group = DispatchGroup()
+        for mutation in Self.mutations {
+            group.enter()
+            queue.addOperation {
+                if let why = Self.outcome(mutation, from: template) {
+                    lock.withLock { misses.append("\(mutation.name): \(why)") }
+                }
+                group.leave()
+            }
         }
+        group.wait()
         XCTAssertGreaterThanOrEqual(Self.mutations.count, 48)
         XCTAssertEqual(misses, [], misses.joined(separator: "\n\n"))
+    }
+
+    /// A manifest that lost a target's name line is a refusal (exit 2), not `ok` and not a violation
+    /// the rules below would mis-name. Pins the opener-count check added after CI run 44668385804.
+    func testAManifestThatDroppedATargetNameIsARefusal() throws {
+        let root = try Self.copyTree()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manifest = root.appendingPathComponent("Package.swift")
+        var text = try String(contentsOf: manifest, encoding: .utf8)
+        let name = "            name: \"XCodeVaultHelperCore\",\n"
+        guard let range = text.range(of: name) else {
+            XCTFail("the HelperCore name line is no longer where this test deletes it")
+            return
+        }
+        text.removeSubrange(range)
+        try text.write(to: manifest, atomically: true, encoding: .utf8)
+        let r = try Self.runScript(in: root)
+        XCTAssertEqual(r.status, 2, r.output)
+        XCTAssertTrue(r.output.contains("parsed name"), r.output)
+        XCTAssertFalse(r.output.contains("helper invariants: ok"), r.output)
     }
 }
