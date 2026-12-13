@@ -1,6 +1,6 @@
 # XCodeVault — Status
 
-_Last updated: 2026-12-13 (evening; Dependabot #78 reviewed, Actions majors applied on `cursor/deps-github-actions-95b1`). **The live sections are immediately below**: what is in flight, what is
+_Last updated: 2026-12-13 (evening; #79 merged — Actions majors from Dependabot #78). **The live sections are immediately below**: what is in flight, what is
 blocked, and the next actions. Everything after them is an append-only chronological log, newest at
 the end — it is history, not instructions._
 
@@ -14,7 +14,7 @@ classification is in `docs/process/REVIEW-2026-09-17.md` §G12._
 
 ## In flight
 
-**Checked 2026-12-13 evening against `origin/main` (`7942d0c`, after #77).** In flight: Actions majors from Dependabot #78, reviewed and carried on `cursor/deps-github-actions-95b1` (Sonar skips `dependabot[bot]` so that PR's auth-gap red is not the review signal). One open issue (#30; Part F still needs the operator at the Mac; the issue body still describes the September tree). CI and Sonar on `68e7b61` were green (runs 44671211529 and 44671210924, 2026-11-20). The same night the `macos-26-intel` job failed twice — run 44660269666 with no failed step recorded, and run 44668385804 in `R8HelperInvariantsTests.testEveryMutationIsCaught` (589s; the checker exited 2 because one copy of `Package.swift` parsed without `XCodeVaultHelperCore`). The next push passed. The checker now refuses a torn manifest read, and that test retries one exit 2 from a template that has already passed.
+**Checked 2026-12-13 evening against `origin/main` (`e6ab298`, after #79).** Nothing in flight: no open pull request. One open issue (#30; Part F still needs the operator at the Mac; the issue body was rewritten 2026-12-13 to state the real gap and keep the September filing as history). #79 merged the Actions majors Dependabot proposed in #78 (checkout v7, upload-artifact v7, setup-java v6, sonarqube-scan-action v8); Sonar skips `dependabot[bot]` so a missing Dependabot-store `SONAR_TOKEN` is not a red pin review. #78 was closed as superseded. CI+Sonar on #79 were green (macos-15, macos-26, macos-26-intel, SonarQube Cloud).
 
 Vulnerability alerts were enabled the same day (ADR-0020). `.github/dependabot.yml` proposes weekly Swift and GitHub Actions updates and does not merge them. Automated security fixes stay off. The draft release `v0.3.0-rc.2` (2026-10-17) does not contain #68 or #69; Part F runs on a candidate cut from current `main`, not on that draft.
 
