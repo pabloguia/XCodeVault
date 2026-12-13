@@ -35,9 +35,24 @@ A major of `checkout`, `upload-artifact`, `setup-java` or the Sonar action can c
 - A week with no new tags produces no pull request. A week with one produces a review, which is the cost.
 - Alerts now exist for the dependency graph. They do not, by themselves, change `main`.
 - Code scanning (CodeQL) is still not configured. Sonar remains the quality workflow. Adding a second scanner is a separate decision, because CI on this repository already runs for over an hour.
+- Dependabot pull requests do not see repository secrets unless those secrets are also stored under Settings → Secrets → Dependabot. Sonar therefore skips `dependabot[bot]` actors (see `.github/workflows/sonar.yml`) so a red Sonar check is not mistaken for a bad pin. Review the Actions bump on a branch that has `SONAR_TOKEN`, or copy that secret into Dependabot's store.
+
+## First majors reviewed (2026-12-13)
+
+Dependabot opened PR #78 with the backlog from the table above. Review against the release notes, then applied on a non-Dependabot branch so Sonar could authenticate:
+
+| Action | From → to | Why the major is acceptable here |
+|---|---|---|
+| `actions/checkout` | v6.1.0 → v7.0.1 | Refuses fork checkouts under `pull_request_target` / `workflow_run`. This repository does not use those triggers for untrusted code. |
+| `actions/upload-artifact` | v6.0.0 → v7.0.2 | Adds optional `archive: false`; default stays zipped. Compatible with `download-artifact` v8.0.2 already pinned in `release.yml`. |
+| `actions/setup-java` | v5.7.0 → v6.3.0 | Drops legacy Adopt distributions; we use Temurin. No workflow input change required. |
+| `SonarSource/sonarqube-scan-action` | v6.0.0 → v8.5.1 | v8 defaults GPG verification on; GitHub-hosted runners have `gpg`/`dirmngr`. No `args` quoting change needed (we pass none). |
+
+`actions/download-artifact` and `actions/attest-build-provenance` were already current that day and were not in the PR.
 
 ## Evidence
 
 - GitHub API on 2026-12-13: `PUT /repos/pabloguia/XCodeVault/vulnerability-alerts` returned 204. Before that, `GET` returned 404, "Vulnerability alerts are disabled." `dependabot_security_updates` was `disabled`. No `.github/dependabot.yml` was in the tree.
 - Tag list the same day, via the GitHub API, for the six actions above and for `apple/swift-argument-parser`.
 - `Package.resolved` pin `1.8.2` (`6a52f3251125d74daf04fcbd5e6f08a75d074382`).
+- PR #78 Sonar job 151238697037 failed with `Not authorized or organization not found` under `dependabot[bot]` after the scanner authenticated nothing; CI build+test on the same SHA was green on macos-15 and macos-26.
