@@ -1,6 +1,6 @@
 # XCodeVault — Status
 
-_Last updated: 2026-11-19 (#72 recorded as merged). **The live sections are immediately below**: what is in flight, what is
+_Last updated: 2026-12-13 (re-checked against `origin/main` at `68e7b61`). **The live sections are immediately below**: what is in flight, what is
 blocked, and the next actions. Everything after them is an append-only chronological log, newest at
 the end — it is history, not instructions._
 
@@ -13,6 +13,10 @@ rehoused — more fully than here — in `docs/architecture/EXPERIMENTS.md` § "
 classification is in `docs/process/REVIEW-2026-09-17.md` §G12._
 
 ## In flight
+
+**Checked 2026-12-13 against `origin/main` (`68e7b61`).** Nothing in flight before that check: no branch, no open pull request, one open issue (#30; its title is the gap, its body still describes the September tree, which had no XPC client). CI and Sonar on that commit are green (runs 44671211529 and 44671210924, 2026-11-20). The same night the `macos-26-intel` job failed twice — run 44660269666 with no failed step recorded, and run 44668385804 in `R8HelperInvariantsTests.testEveryMutationIsCaught` (589s; the checker exited 2 because one copy of `Package.swift` parsed without `XCodeVaultHelperCore`). The next push passed. The checker now refuses a torn manifest read, and that test retries one exit 2 from a template that has already passed.
+
+Vulnerability alerts were enabled the same day (ADR-0020). `.github/dependabot.yml` proposes weekly Swift and GitHub Actions updates and does not merge them. Automated security fixes stay off. The draft release `v0.3.0-rc.2` (2026-10-17) does not contain #68 or #69; Part F runs on a candidate cut from current `main`, not on that draft.
 
 **Overnight 2026-10-30/31, unattended** (report: `.superpowers/sdd/RELATORIO-noite-2026-10-30.md`). Newest first:
 
@@ -40,9 +44,9 @@ Every pending thing, in one place. Each line names where it was recorded. Nothin
 
 **Needs the operator at the Mac**
 
-1. **#30, Part F — the helper live.** From the runbook, on a clean start with a CI-signed build: `createVaultDirectory`
+1. **#30, Part F — the helper live.** From the runbook, on a clean start with a CI-signed build cut from current `main`: `createVaultDirectory`
    (probably refused by TCC on a removable volume) and an update over an older daemon. ADR-0016 keeps the helper out of
-   a published release until both pass, so the **0.3.0-rc.2 draft stays unpublished** (Releases entry below).
+   a published release until both pass. The **0.3.0-rc.2 draft (2026-10-17) stays unpublished and is not the build to use** — it predates #68 and #69.
 2. **Real-window checks** of features tested with fakes only:
    - **R3:** a real run in the app — Archives to a vault then Remove Original, a DerivedData change then Undo, an offload
      with Export Installer First; whether `xcodebuild -downloadPlatform -exportPath` grows its folder while downloading;
@@ -391,6 +395,14 @@ review" or "never run" describe the entry when it was written; the merge is the 
   passphrase). Left here rather than deleted because the line above it is the reason it was blocked.
 
 ## Next three actions
+
+**2026-12-13, after the re-check against `68e7b61`:**
+
+1. **Cut a release candidate from current `main`, then #30, Part F** on that build: `createVaultDirectory` on a scratch disk image (never a drive with data), `enableOwnership` again, an update over an older daemon, and an uninstall. ADR-0016 keeps the helper out of a published release until those pass. The draft `v0.3.0-rc.2` from 2026-10-17 does not contain #68 or #69. Needs the operator at the Mac.
+2. **The manual real-window checks** (Open items, item 2). Needs the operator at the Mac.
+3. **pt-BR, read by the operator.** es, ja and zh-Hans stay `needs_review`. E21's open edges stay optional; nothing decides on them.
+
+_Superseded 2026-12-13 by the list above; kept as written:_
 
 **2026-10-27, after ADR-0019 (H20: not now):**
 
