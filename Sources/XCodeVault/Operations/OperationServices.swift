@@ -112,8 +112,36 @@ enum LiveOperations {
         filesystem: (String) -> MountStatus.FilesystemInfo? = { MountStatus.filesystem(containing: $0) },
         core: (OperationKind, OperationInputs) -> OperationPreview = { LiveOperations.corePreview($0, $1) }
     ) -> OperationPreview {
+        // A wedged vault or external folder must block the review before `standardFolderPlan` asks `exists`.
+        // A timeout is not a missing folder, and `exists` on a hung path does not return.
+        let candidates = [
+            inputs.folder, inputs.standardFolderOf, kind == .setDerivedData && inputs.keepProductsOnThisMac ? inputs.productsFolder : nil,
+        ].compactMap { $0 }
+        var answered: [String: Bool] = [:]
+        for path in candidates where Scanner.ioNeedsBound(path) {
+            guard let found = Scanner.existenceIfAnswered(path) else {
+                return OperationPreview(destination: inputs.folder, blockers: [.core("\(path) did not answer. Reconnect the volume or wait until it answers.")])
+            }
+            answered[path] = found.exists
+        }
         // I1: a vault's missing standard folder is reviewed as its vault directory and created first by the run.
-        let plan = standardFolderPlan(inputs, exists: exists)
+        // Use the bounded answer so a volume that wedges after the first probe cannot hang `exists`.
+        var planTimedOut: String?
+        let plan = standardFolderPlan(inputs) { path in
+            if let known = answered[path] { return known }
+            if Scanner.ioNeedsBound(path) {
+                guard let found = Scanner.existenceIfAnswered(path) else {
+                    planTimedOut = path
+                    return false
+                }
+                return found.exists
+            }
+            return exists(path)
+        }
+        if let planTimedOut {
+            return OperationPreview(
+                destination: inputs.folder, blockers: [.core("\(planTimedOut) did not answer. Reconnect the volume or wait until it answers.")])
+        }
         // R6: a folder on a network share is refused before anything else is asked.
         if kind.needsFolder, let folder = plan.inputs.folder, let why = DestinationFolder.networkRefusal(filesystem(folder)) {
             return OperationPreview(destination: inputs.folder, blockers: [.core(why)])
@@ -173,10 +201,12 @@ enum LiveOperations {
         var vault: @Sendable (String) throws -> VaultVolume?
         var check: @Sendable (VaultVolume) -> VaultVolumeCheck
         var volumeUUID: @Sendable (String) -> String?
+        var isMountPoint: @Sendable (String) -> Bool
 
         static let live = FolderStepWorld(
             vault: { uuid in try VaultRegistry().volumes().first { $0.volumeUUID.caseInsensitiveCompare(uuid) == .orderedSame } },
-            check: { VaultVerifier().check($0) }, volumeUUID: { MountStatus.volumeUUID(at: $0) })
+            check: { VaultVerifier().check($0) }, volumeUUID: { MountStatus.volumeUUID(at: $0) },
+            isMountPoint: { MountStatus.isMountPoint($0) })
     }
 
     /// I1, the run's first step: the one standard folder, logged. N1: the vault must be registered and verified at the
@@ -188,7 +218,8 @@ enum LiveOperations {
         guard let vault = try world.vault(vaultUUID) else {
             throw VaultError("The vault \(vaultUUID) is no longer registered. Nothing was created; check the drive and preview again.")
         }
-        try VaultLayout.createStandardFolder(folder, vaultDirectory: vaultDirectory, vault: vault, check: world.check, volumeUUID: world.volumeUUID)
+        try VaultLayout.createStandardFolder(
+            folder, vaultDirectory: vaultDirectory, vault: vault, check: world.check, volumeUUID: world.volumeUUID, isMountPoint: world.isMountPoint)
         // Logged only once it ran: a refused step must not show a command that never happened.
         observer(LogLine(.command, "mkdir -p " + DiskPreparation.shellQuoted(folder)))
         observer(LogLine(.stdout, "created " + folder))
@@ -349,7 +380,8 @@ enum LiveOperations {
             return .splitApplied(try XcodeLocations.apply(ready, runner: runner))
         case .export(let req, let x, let h):
             let ops = RuntimeOperations(runner: runner, xcode: x, host: h)
-            _ = try ops.preflightExport(req, freeBytesAtDestination: MountStatus.space(at: req.destination)?.free)
+            _ = try ops.preflightExport(
+                req, freeBytesAtDestination: Scanner.ioNeedsBound(req.destination) ? nil : MountStatus.space(at: req.destination)?.free)
             try ops.export(req)
             return .exported
         case .deleteRuntime(let id, let x, let h):

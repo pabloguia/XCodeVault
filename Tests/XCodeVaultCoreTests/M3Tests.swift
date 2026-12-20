@@ -22,7 +22,24 @@ final class VaultTests: XCTestCase {
         try XCTSkipIf(apfs.isEmpty, "no mounted APFS volume to compare against")
         for v in apfs {
             guard let mp = v.mountPoint, let expected = v.volumeUUID else { continue }
-            guard let observed = MountStatus.volumeUUID(at: mp) else {
+            // The operator's vault drives can stall `getattrlist`. This test is the diskutil/getattrlist
+            // agreement, not a hang probe of those volumes.
+            if mp == "/Volumes/XCodeVault" || mp.hasPrefix("/Volumes/XCodeVault/") || mp == "/Volumes/PABLO" || mp.hasPrefix("/Volumes/PABLO/") {
+                continue
+            }
+            let observed: String?
+            if Scanner.ioNeedsBound(mp) {
+                switch BoundedIO.probe(path: mp, timeout: BoundedIO.externalTimeout, { MountStatus.volumeUUID(at: mp) }) {
+                case .timedOut:
+                    XCTFail("getattrlist did not answer for \(mp)")
+                    continue
+                case .value(let uuid):
+                    observed = uuid
+                }
+            } else {
+                observed = MountStatus.volumeUUID(at: mp)
+            }
+            guard let observed else {
                 XCTFail("getattrlist reported no UUID for \(mp), diskutil says \(expected)")
                 continue
             }
@@ -54,6 +71,29 @@ final class VaultTests: XCTestCase {
         XCTAssertFalse(
             FileManager.default.fileExists(atPath: dir + "/" + VaultVolume.directoryName),
             "the vault directory must not survive a refusal that says nothing was written")
+        XCTAssertEqual(try reg.volumes().count, 0)
+    }
+
+    /// Identity can succeed, then the volume can disappear during the sentinel probe. The write that follows
+    /// must re-assert: a leftover `/Volumes/<name>` directory is the boot volume, and mkdir there is shadow data.
+    func testRegisterRefusesWhenTheVolumeDisappearsAfterTheSentinelProbe() throws {
+        let t = TempDir()
+        let reg = VaultRegistry(url: URL(fileURLWithPath: t.path + "/volumes.json"))
+        let dir = t.dir("mnt")
+        let v = fakeVolume(uuid: "A1B2C3D4-E5F6-4A7B-8C9D-0E1F2A3B4C5D", mountPoint: dir)
+        let calls = Counter()
+        XCTAssertThrowsError(
+            try reg.register(
+                v, journal: Journal(url: URL(fileURLWithPath: t.path + "/j")),
+                isMountPoint: { _ in calls.next() <= 2 },  // top check and the first re-assert; gone before mkdir
+                volumeUUID: { _ in v.volumeUUID })
+        ) {
+            XCTAssertTrue("\($0)".contains("no longer a mount point"), "must be the re-assertion immediately before the write: \($0)")
+            XCTAssertTrue("\($0)".contains("Nothing was written"), "\($0)")
+        }
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: dir + "/" + VaultVolume.directoryName),
+            "mkdir must not run after identity has gone")
         XCTAssertEqual(try reg.volumes().count, 0)
     }
 

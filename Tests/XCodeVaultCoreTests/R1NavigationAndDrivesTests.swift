@@ -187,7 +187,7 @@ final class DrivesListTests: XCTestCase {
         XCTAssertTrue(rows[1].showsVaultDetail)
         XCTAssertFalse(DrivesList.make(volumes: [drive], checks: []).rows[0].showsVaultDetail, "no vault, nothing to show")
         XCTAssertEqual(DrivesList.offlineSymbol(for: check("X", .absent)), "externaldrive.badge.xmark")
-        for state in [VaultVolumeState.foreign, .ambiguous, .sentinelMissing] {
+        for state in [VaultVolumeState.foreign, .ambiguous, .sentinelMissing, .unreadable] {
             XCTAssertEqual(DrivesList.offlineSymbol(for: check("X", state)), "externaldrive.badge.exclamationmark", "\(state)")
         }
     }

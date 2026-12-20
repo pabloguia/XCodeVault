@@ -69,10 +69,35 @@ extension MigrationEngine {
     /// the path cannot exist. Everything else is `undetermined`, including `ELOOP` and `ENAMETOOLONG`,
     /// because none of them licenses the sentence "the partial copy is gone".
     public static func presence(of path: String) -> Presence {
+        // A leftover copy lives on the vault. `lstat` of a wedged USB path does not return, and
+        // `doctor`/`report` always ask this. A timeout is undetermined, never absent.
+        if path.hasPrefix("/Volumes/") || BoundedIO.shouldHang(path) {
+            switch BoundedIO.probe(path: path, timeout: BoundedIO.externalTimeout, { presenceUnbound(of: path) }) {
+            case .timedOut: return .undetermined(code: ETIMEDOUT)
+            case .value(let found): return found
+            }
+        }
+        return presenceUnbound(of: path)
+    }
+
+    private static func presenceUnbound(of path: String) -> Presence {
         var st = stat()
         if lstat(path, &st) == 0 { return .present }
         let code = errno
         return (code == ENOENT || code == ENOTDIR) ? .absent : .undetermined(code: code)
+    }
+
+    /// `realpath` of a wedged vault path does not return. Timeout refuses rather than answering "not on the vault".
+    static func contained(_ path: String, in root: String) throws -> Bool {
+        if Scanner.ioNeedsBound(path) || Scanner.ioNeedsBound(root) {
+            switch BoundedIO.probe(path: path, timeout: BoundedIO.externalTimeout, { PathSafety.isContained(path, in: root) }) {
+            case .timedOut:
+                throw MigrationError("\(path) did not answer. Nothing is removed.")
+            case .value(let contained):
+                return contained
+            }
+        }
+        return PathSafety.isContained(path, in: root)
     }
 }
 
@@ -196,7 +221,18 @@ public struct MigrationEngine: Sendable {
         try preflightSource(source, category: c)
         let source = try PathSafety.canonicalize(source)
         let dest = vaultDir + "/" + c.id + "/" + (source as NSString).lastPathComponent
-        if FileManager.default.fileExists(atPath: dest) {
+        let destExists: Bool
+        if Scanner.ioNeedsBound(dest) {
+            switch BoundedIO.fileExists(atPath: dest, timeout: BoundedIO.externalTimeout) {
+            case .timedOut:
+                throw MigrationError("\(dest) did not answer. Reconnect the volume or wait until it answers. Nothing was copied.")
+            case .value(let found):
+                destExists = found.exists
+            }
+        } else {
+            destExists = FileManager.default.fileExists(atPath: dest)
+        }
+        if destExists {
             if let leftover = try leftoverPartialCopies().first(where: { $0.paths[1] == dest }) {
                 throw MigrationError(
                     "Destination \(dest) holds the partial copy of failed migration \(leftover.id). Run `migration abort \(leftover.id)` to remove it, then retry."
@@ -240,8 +276,19 @@ public struct MigrationEngine: Sendable {
         let (vault, vaultDir) = try verifier.resolveUsable(vaultRef)
         guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { throw MigrationError("Invalid vault entry name.") }
         let source = vaultDir + "/" + c.id + "/" + name
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: source, isDirectory: &isDir), isDir.boolValue else {
+        let sourceExists: Bool
+        if Scanner.ioNeedsBound(source) {
+            switch BoundedIO.fileExists(atPath: source, timeout: BoundedIO.externalTimeout) {
+            case .timedOut:
+                throw MigrationError("\(source) did not answer. Reconnect the volume or wait until it answers. Nothing was written.")
+            case .value(let found):
+                sourceExists = found.exists && found.isDirectory
+            }
+        } else {
+            var isDir: ObjCBool = false
+            sourceExists = FileManager.default.fileExists(atPath: source, isDirectory: &isDir) && isDir.boolValue
+        }
+        guard sourceExists else {
             throw MigrationError("\(source) does not exist in the vault.")
         }
         guard c.containsPath(destination, home: home) else {
@@ -341,8 +388,30 @@ public struct MigrationEngine: Sendable {
         // FSOPT_NOFOLLOW and does not. Without this, a symlink under the vault directory pointing
         // into internal storage made the probe stop at the link, read the vault's UUID and pass —
         // and then `createDirectory`/`mkdir` resolved the same link and wrote to the internal disk.
-        var probe = (try? PathSafety.canonicalize(side)) ?? side
-        while !FileManager.default.fileExists(atPath: probe) {
+        var probe: String
+        if Scanner.ioNeedsBound(side) {
+            switch BoundedIO.probe(path: side, timeout: BoundedIO.externalTimeout, { (try? PathSafety.canonicalize(side)) ?? side }) {
+            case .timedOut:
+                throw MigrationError("\(side) did not answer before \(phase); refusing rather than guessing.")
+            case .value(let resolved):
+                probe = resolved
+            }
+        } else {
+            probe = (try? PathSafety.canonicalize(side)) ?? side
+        }
+        while true {
+            let exists: Bool
+            if Scanner.ioNeedsBound(probe) {
+                switch BoundedIO.fileExists(atPath: probe, timeout: BoundedIO.externalTimeout) {
+                case .timedOut:
+                    throw MigrationError("\(probe) did not answer before \(phase); refusing rather than guessing.")
+                case .value(let found):
+                    exists = found.exists
+                }
+            } else {
+                exists = FileManager.default.fileExists(atPath: probe)
+            }
+            if exists { break }
             let parent = (probe as NSString).deletingLastPathComponent
             guard parent != probe, !parent.isEmpty else { break }
             probe = parent
@@ -350,8 +419,30 @@ public struct MigrationEngine: Sendable {
         // `PathSafety.canonicalize` realpaths the parent and re-appends the last component verbatim,
         // so the two still disagreed at exactly one place: a symlinked *final* component. The walk
         // above ends on something that exists, so resolve that fully.
-        probe = URL(fileURLWithPath: probe).resolvingSymlinksInPath().path
-        guard let actual = volumeUUIDAt(probe) else {
+        if Scanner.ioNeedsBound(probe) {
+            let current = probe
+            switch BoundedIO.probe(path: current, timeout: BoundedIO.externalTimeout, { URL(fileURLWithPath: current).resolvingSymlinksInPath().path }) {
+            case .timedOut:
+                throw MigrationError("\(current) did not answer before \(phase); refusing rather than guessing.")
+            case .value(let resolved):
+                probe = resolved
+            }
+        } else {
+            probe = URL(fileURLWithPath: probe).resolvingSymlinksInPath().path
+        }
+        let actual: String?
+        if Scanner.ioNeedsBound(probe) {
+            let current = probe
+            switch BoundedIO.probe(path: current, timeout: BoundedIO.externalTimeout, { volumeUUIDAt(current) }) {
+            case .timedOut:
+                throw MigrationError("\(current) did not answer before \(phase); refusing rather than guessing.")
+            case .value(let uuid):
+                actual = uuid
+            }
+        } else {
+            actual = volumeUUIDAt(probe)
+        }
+        guard let actual else {
             throw MigrationError("Cannot read the volume identity at \(probe) before \(phase); refusing rather than guessing.")
         }
         guard actual.caseInsensitiveCompare(expected) == .orderedSame else {
@@ -383,10 +474,21 @@ public struct MigrationEngine: Sendable {
         // Whether the enclosing directory was already there. `createDirectory` below succeeds
         // silently on an existing one, so without this the failure path cannot tell a directory it
         // made from a canonical developer directory it merely wrote into — and a failed *restore*
-        // would rmdir `~/Library/Developer/Xcode`.
+        // would rmdir `~/Library/Developer/Xcode`. Unknown until the probe answers: a timeout must
+        // not rmdir a directory this operation did not create.
         let parentPath = (plan.destination as NSString).deletingLastPathComponent
-        let parentPreexisted = FileManager.default.fileExists(atPath: parentPath)
+        var parentPreexisted = true
         do {
+            if Scanner.ioNeedsBound(parentPath) {
+                switch BoundedIO.fileExists(atPath: parentPath, timeout: BoundedIO.externalTimeout) {
+                case .timedOut:
+                    throw MigrationError("\(parentPath) did not answer. Reconnect the volume or wait until it answers. Nothing was copied.")
+                case .value(let found):
+                    parentPreexisted = found.exists
+                }
+            } else {
+                parentPreexisted = FileManager.default.fileExists(atPath: parentPath)
+            }
             try assertVaultVolumeStillPresent(plan, before: "COPY")
             try FileManager.default.createDirectory(atPath: (plan.destination as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
             // Atomically claim the destination: mkdir fails if anything is already there, so a
@@ -434,7 +536,7 @@ public struct MigrationEngine: Sendable {
                     // bound it. They do bound it — this was a consistency gap, not a live hole —
                     // but "audit every caller" means every caller, and two deletions of the same
                     // object that refuse on different grounds is how the weaker one gets reached.
-                    switch MountStatus.mountAnswer(plan.destination) {
+                    switch Scanner.mountAnswerIfAnswered(plan.destination) {
                     case .isMountPoint:
                         throw MigrationError("\(plan.destination) is a mount point; refusing to remove it.")
                     case .undetermined:
@@ -500,7 +602,7 @@ public struct MigrationEngine: Sendable {
         if isXcodeRunning() { throw MigrationError("Xcode.app is running and may be writing into \(plan.source). Quit Xcode before removing the original.") }
         if let uuid = plan.vaultUUID {
             let (_, vaultDir) = try verifier.resolveUsable(uuid)
-            guard PathSafety.isContained(plan.destination, in: vaultDir) else {
+            guard try Self.contained(plan.destination, in: vaultDir) else {
                 throw MigrationError("Destination is not on the verified vault volume any more.")
             }
         }
@@ -585,16 +687,33 @@ public struct MigrationEngine: Sendable {
         // State is established BEFORE any refusal, so that every message below can name what is
         // actually on disk instead of asserting it. A refusal that tells the user "your copy is at
         // X" without stat-ing X is how a wrong sentence turns into a hand-deleted original.
-        var st = stat()
-        let destinationPresent = lstat(destination, &st) == 0
-        let asidePresent = lstat(aside, &st) == 0
-        let sourcePresent = lstat(source, &st) == 0
+        // Timeout is unknown, never "not present": a wedged vault must not be described as empty.
+        let destinationState = MigrationEngine.presence(of: destination)
+        let asideState = MigrationEngine.presence(of: aside)
+        let sourceState = MigrationEngine.presence(of: source)
+        // `.present` only. `mayBePresent` is the leftover-copy rule: a timeout must not be treated
+        // as "the vault copy is there", and must not journal DONE after the source is gone.
+        let destinationPresent = destinationState == .present
+        let asidePresent = asideState == .present
+        let sourcePresent = sourceState == .present
         func stateSentence() -> String {
             var held: [String] = []
-            if destinationPresent { held.append("the vault copy is at \(destination)") } else { held.append("the vault copy is NOT present at \(destination)") }
-            if asidePresent { held.append("the original was renamed aside to \(aside)") }
-            if sourcePresent { held.append("the original is at \(source)") }
-            if !asidePresent && !sourcePresent { held.append("no original is present at \(source) or alongside it") }
+            switch destinationState {
+            case .absent: held.append("the vault copy is NOT present at \(destination)")
+            case .present: held.append("the vault copy is at \(destination)")
+            case .undetermined: held.append("the vault copy at \(destination) did not answer")
+            }
+            switch asideState {
+            case .present: held.append("the original was renamed aside to \(aside)")
+            case .undetermined: held.append("whether the original was renamed aside to \(aside) could not be determined")
+            case .absent: break
+            }
+            switch sourceState {
+            case .present: held.append("the original is at \(source)")
+            case .undetermined: held.append("whether the original is at \(source) could not be determined")
+            case .absent: break
+            }
+            if asideState == .absent && sourceState == .absent { held.append("no original is present at \(source) or alongside it") }
             return held.joined(separator: "; ")
         }
 
@@ -627,8 +746,17 @@ public struct MigrationEngine: Sendable {
                     + "Nothing was removed: \(stateSentence()).")
         }
         let (_, vaultDir) = try verifier.resolveUsable(vaultUUID)
-        guard PathSafety.isContained(destination, in: vaultDir) else {
+        guard try Self.contained(destination, in: vaultDir) else {
             throw MigrationError("\(destination) is not on the verified vault volume any more. Nothing is removed: \(stateSentence()).")
+        }
+        if case .undetermined = destinationState {
+            throw MigrationError("\(destination) did not answer. Nothing is removed: \(stateSentence()).")
+        }
+        if case .undetermined = asideState {
+            throw MigrationError("\(aside) did not answer. Nothing is removed: \(stateSentence()).")
+        }
+        if case .undetermined = sourceState {
+            throw MigrationError("\(source) did not answer. Nothing is removed: \(stateSentence()).")
         }
         guard destinationPresent else { throw MigrationError("Vault copy \(destination) is not present (volume disconnected?). Nothing changed.") }
 
@@ -860,9 +988,9 @@ public struct MigrationEngine: Sendable {
         if !phases.isDisjoint(with: MigrationEngine.phasesWhereAbortIsUnsafe) {
             let aside = plannedForMessage.map { $0.paths[0] + ".xcodevault-removing-" + String(operationID.prefix(8)) }
             let asideExists = aside.flatMap { a in
-                {
-                    var st = stat(); return lstat(a, &st) == 0
-                }() ? a : nil
+                // A restore's source is the vault copy. `lstat` of a wedged vault path does not return.
+                // Timeout is unknown, so the aside path is named rather than treated as absent.
+                MigrationEngine.presence(of: a).mayBePresent ? a : nil
             }
             throw MigrationError(
                 "Migration \(operationID) reached \(phases.sorted().joined(separator: "/")): the vault copy at \(plannedForMessage?.paths[1] ?? "the recorded destination") was verified and may be the only complete copy. Not deleting anything.\(asideExists.map { " The original was renamed to \($0); if it is intact, rename it back manually." } ?? "")"
@@ -924,7 +1052,7 @@ public struct MigrationEngine: Sendable {
                 // delete is not the operation to run on an unanswered question. A definitely
                 // `.absent` path cannot be a mount point, so it passes: `removeItem` will fail
                 // with ENOENT and the existing handling takes it from there.
-                switch MountStatus.mountAnswer(destination) {
+                switch Scanner.mountAnswerIfAnswered(destination) {
                 case .isMountPoint:
                     throw MigrationError("\(destination) is a mount point; refusing to remove it.")
                 case .undetermined:

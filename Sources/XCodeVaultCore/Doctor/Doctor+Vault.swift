@@ -82,6 +82,14 @@ extension Doctor {
                     remediation:
                         "The volume may have been reformatted or restored from a backup. Verify its contents before trusting it; `vault forget` + `vault init` re-registers it.",
                     evidence: nil)
+            case .unreadable:
+                return Finding(
+                    id: "vault-unreadable:\(c.volume.volumeUUID)", severity: .error,
+                    title: "Vault volume \(c.volume.volumeName) did not answer",
+                    detail: c.detail, path: c.currentMountPoint,
+                    remediation:
+                        "Reconnect the volume or wait until it answers, then re-run doctor. Do not treat this as a different disk, and do not write to it until the sentinel can be read.",
+                    evidence: "NON_GOALS_AND_SAFETY.md rule 6")
             }
         }
     }
@@ -105,7 +113,7 @@ extension Doctor {
     /// touching `/Volumes`; the default is the real `lstat`.
     func checkUncreatableVaultDirectories(
         registry: VaultRegistry, journal: Journal, volumes: [Volume],
-        folderState: (String) -> VaultDirectoryRefusal.FolderState = VaultDirectoryRefusal.folderState
+        folderState: @escaping @Sendable (String) -> VaultDirectoryRefusal.FolderState = VaultDirectoryRefusal.folderState
     ) -> [Finding] {
         // An unreadable journal is already reported by the `journal-unreadable:*` findings.
         guard let entries = try? journal.entries() else { return [] }
@@ -122,15 +130,38 @@ extension Doctor {
             else { continue }
             guard VolumeQualification.evaluate(v).verdict != .unsuitable else { continue }
             let dir = mp + "/" + VaultVolume.directoryName
-            guard folderState(dir) == .absent else { continue }
+            let folder: VaultDirectoryRefusal.FolderState
+            switch BoundedIO.probe(path: dir, timeout: BoundedIO.externalTimeout, { folderState(dir) }) {
+            case .timedOut:
+                out.append(
+                    Finding(
+                        id: "vault-dir-unreadable:\(uuid)", severity: .warning,
+                        title: "Could not check the vault folder on \(v.volumeName)",
+                        detail: "\(dir) did not answer, so whether the folder is absent is unknown. The create offer is withheld until it can be read.",
+                        path: dir, remediation: "Reconnect the volume or wait until it answers, then re-run doctor.",
+                        evidence: "NON_GOALS_AND_SAFETY.md rule 6"))
+                continue
+            case .value(let state): folder = state
+            }
+            if folder == .unknown {
+                out.append(
+                    Finding(
+                        id: "vault-dir-unreadable:\(uuid)", severity: .warning,
+                        title: "Could not check the vault folder on \(v.volumeName)",
+                        detail: "\(dir) could not be looked at, so whether the folder is absent is unknown. The create offer is withheld until it can be read.",
+                        path: dir, remediation: "Reconnect the volume or wait until it answers, then re-run doctor.",
+                        evidence: "NON_GOALS_AND_SAFETY.md rule 6"))
+                continue
+            }
+            guard folder == .absent else { continue }
             let helperAccepts = VaultDirectoryRefusal.helperAccepts(mountPoint: mp, volumeUUID: volumeUUID)
             out.append(
                 Finding(
                     id: "vault-dir:\(uuid)", severity: .info, title: "The vault folder could not be created on \(v.volumeName)",
                     detail: "`vault init` could not create \(dir) for lack of permission — usually because the drive's top folder belongs "
                         + "to root, which is normal once ownership is enabled on an external drive. The privileged helper is designed to "
-                        + "create this folder on a drive mounted directly under /Volumes and hand it to you; it has not run live yet and "
-                        + "needs a signed build (see `xcodevaultctl permissions`).",
+                        + "create this folder on a drive mounted directly under /Volumes and hand it to you; `createVaultDirectory` has not "
+                        + "run live yet (Part F, issue #30) and needs a signed build (see `xcodevaultctl permissions`).",
                     path: dir,
                     remediation: "With \(v.volumeName) connected, create it once, owned by you:\n"
                         + "  \(OwnershipAdvice.createVaultDirectoryInPlaceCommand(dir))\n"
@@ -145,15 +176,85 @@ extension Doctor {
     /// while a volume was absent — the classic macOS shadow-data trap (backup tools, rsync, Xcode).
     func checkShadowVolumesDirectories(volumes _: [Volume]) -> [Finding] {
         var out: [Finding] = []
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: "/Volumes") else { return out }
+        let names: [String]
+        switch BoundedIO.contentsOfDirectory(atPath: volumesDirectory, timeout: BoundedIO.externalTimeout) {
+        case .timedOut:
+            out.append(
+                Finding(
+                    id: "shadow-volumes-unscannable", severity: .error,
+                    title: "Could not scan \(volumesDirectory) for shadow directories",
+                    detail: "\(volumesDirectory) did not answer. This rule reports nothing about that location — treat it as unknown, not as clean.",
+                    path: volumesDirectory,
+                    remediation:
+                        "Re-run `xcodevaultctl doctor` when the volumes answer. If one stays wedged, inspect /Volumes manually before assuming "
+                        + "no shadow data is there.",
+                    evidence: "NON_GOALS_AND_SAFETY.md rule 6"))
+            return out
+        case .value(nil):
+            return out
+        case .value(let listed?):
+            names = listed
+        }
         for n in names where !n.hasPrefix(".") {
-            let p = "/Volumes/" + n
-            var st = stat(); guard lstat(p, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { continue }
+            let p = volumesDirectory + "/" + n
+            // After the listing, each child can still wedge: `lstat`, the mount-point question, and the size walk.
+            let mode: mode_t?
+            switch BoundedIO.lstatMode(atPath: p, timeout: BoundedIO.externalTimeout) {
+            case .timedOut:
+                out.append(
+                    Finding(
+                        id: "shadow-volumes-unscannable", severity: .error,
+                        title: "Could not scan \(volumesDirectory) for shadow directories",
+                        detail: "\(p) did not answer. Remaining entries under \(volumesDirectory) were not checked — treat them as unknown, not as clean.",
+                        path: p,
+                        remediation:
+                            "Re-run `xcodevaultctl doctor` when the volumes answer. If one stays wedged, inspect /Volumes manually before assuming "
+                            + "no shadow data is there.",
+                        evidence: "NON_GOALS_AND_SAFETY.md rule 6"))
+                return out
+            case .value(let found):
+                mode = found
+            }
+            guard let mode, (mode & S_IFMT) == S_IFDIR else { continue }
             // Direction of the `Bool` collapse here (issue #25): `.undetermined` reads as "not a
             // mount point", so this does *not* `continue` and the path is examined for shadow
             // data. Over-reporting is the safe direction for a diagnostic that only proposes.
-            if MountStatus.isMountPoint(p) { continue }
-            guard let u = DiskUsage.measure(p), u.fileCount > 0 else { continue }
+            let mounted: Bool
+            switch BoundedIO.probe(path: p, timeout: BoundedIO.externalTimeout, { MountStatus.isMountPoint(p) }) {
+            case .timedOut:
+                out.append(
+                    Finding(
+                        id: "shadow-volumes-unscannable", severity: .error,
+                        title: "Could not scan \(volumesDirectory) for shadow directories",
+                        detail: "\(p) did not answer. Remaining entries under \(volumesDirectory) were not checked — treat them as unknown, not as clean.",
+                        path: p,
+                        remediation:
+                            "Re-run `xcodevaultctl doctor` when the volumes answer. If one stays wedged, inspect /Volumes manually before assuming "
+                            + "no shadow data is there.",
+                        evidence: "NON_GOALS_AND_SAFETY.md rule 6"))
+                return out
+            case .value(let isMount):
+                mounted = isMount
+            }
+            if mounted { continue }
+            let usage: DiskUsage?
+            switch BoundedIO.probe(path: p, timeout: BoundedIO.externalTimeout, { DiskUsage.measure(p) }) {
+            case .timedOut:
+                out.append(
+                    Finding(
+                        id: "shadow-volumes-unscannable", severity: .error,
+                        title: "Could not scan \(volumesDirectory) for shadow directories",
+                        detail: "\(p) did not answer. Remaining entries under \(volumesDirectory) were not checked — treat them as unknown, not as clean.",
+                        path: p,
+                        remediation:
+                            "Re-run `xcodevaultctl doctor` when the volumes answer. If one stays wedged, inspect /Volumes manually before assuming "
+                            + "no shadow data is there.",
+                        evidence: "NON_GOALS_AND_SAFETY.md rule 6"))
+                return out
+            case .value(let measured):
+                usage = measured
+            }
+            guard let u = usage, u.fileCount > 0 else { continue }
             out.append(
                 Finding(
                     id: "shadow-volumes-dir:\(n)", severity: .warning,
@@ -241,7 +342,16 @@ extension Doctor {
         // its zero would render the entries this check was widened to surface as "(0 B)" — an
         // invitation to dismiss the one leftover most worth looking at.
         func sizeLabel(_ path: String) -> String {
-            guard let bytes = DiskUsage.measure(path)?.allocatedBytes else { return "size unknown" }
+            let measured: DiskUsage?
+            if path.hasPrefix("/Volumes/") {
+                switch BoundedIO.probe(path: path, timeout: BoundedIO.externalTimeout, { DiskUsage.measure(path) }) {
+                case .timedOut: return "size unknown"
+                case .value(let usage): measured = usage
+                }
+            } else {
+                measured = DiskUsage.measure(path)
+            }
+            guard let bytes = measured?.allocatedBytes else { return "size unknown" }
             return ByteCount.english(bytes)
         }
 
@@ -277,8 +387,24 @@ extension Doctor {
         var out: [Finding] = []
         for (label, path) in [("DerivedData", l.derivedData), ("Archives", l.archives), ("Compilation cache", l.compilationCache)] {
             guard let path, !path.isEmpty else { continue }
-            var isDir: ObjCBool = false
-            let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+            let exists: Bool
+            if Scanner.ioNeedsBound(path) {
+                switch BoundedIO.fileExists(atPath: path, timeout: BoundedIO.externalTimeout) {
+                case .timedOut:
+                    out.append(
+                        Finding(
+                            id: "location-unreadable:\(label)", severity: label == "Archives" ? .error : .warning,
+                            title: "Xcode's \(label) location did not answer: \(path)",
+                            detail: "\(path) is on an external volume that did not answer. Whether the location exists is unknown, not missing.",
+                            path: path, remediation: "Reconnect the volume or wait until it answers, then re-run doctor.", evidence: "H3"))
+                    continue
+                case .value(let found):
+                    exists = found.exists && found.isDirectory
+                }
+            } else {
+                var isDir: ObjCBool = false
+                exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+            }
             if !exists {
                 out.append(
                     Finding(
@@ -287,12 +413,40 @@ extension Doctor {
                         detail:
                             "Xcode will recreate it locally (DerivedData) or fail to archive (Archives). If this is on a disconnected volume, reconnect it before using Xcode.",
                         path: path, remediation: "Reconnect the volume, or `xcodevaultctl locations reset-…` to go back to the default.", evidence: "H3"))
-            } else if path.hasPrefix("/Volumes/"), let name = path.split(separator: "/", omittingEmptySubsequences: true).dropFirst().first {
+            } else if Scanner.ioNeedsBound(path) {
+                let resolved: String
+                switch BoundedIO.probe(path: path, timeout: BoundedIO.externalTimeout, { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }) {
+                case .timedOut:
+                    out.append(
+                        Finding(
+                            id: "location-unreadable:\(label)", severity: .critical,
+                            title: "Xcode's \(label) location could not be checked: \(path)",
+                            detail: "\(path) did not answer, so whether Xcode is writing into shadow data is unknown.",
+                            path: path, remediation: "Reconnect the volume or wait until it answers, then re-run doctor.", evidence: "H3 / F6"))
+                    continue
+                case .value(let found):
+                    resolved = found
+                }
+                guard resolved.hasPrefix("/Volumes/"), let name = resolved.split(separator: "/", omittingEmptySubsequences: true).dropFirst().first
+                else { continue }
                 let top = "/Volumes/" + name
                 // Same collapse, same direction (issue #25): `.undetermined` raises the finding
                 // rather than suppressing it. A `/Volumes/<name>` whose mount state cannot be
                 // read is a thing worth telling the user about either way.
-                if !MountStatus.isMountPoint(top) {
+                let notMounted: Bool
+                switch BoundedIO.run(timeout: BoundedIO.externalTimeout, { !MountStatus.isMountPoint(top) }) {
+                case .timedOut:
+                    out.append(
+                        Finding(
+                            id: "location-unreadable:\(label)", severity: .critical,
+                            title: "Xcode's \(label) location could not be checked: \(path)",
+                            detail: "\(top) did not answer, so whether Xcode is writing into shadow data is unknown.",
+                            path: path, remediation: "Reconnect the volume or wait until it answers, then re-run doctor.", evidence: "H3 / F6"))
+                    continue
+                case .value(let missing):
+                    notMounted = missing
+                }
+                if notMounted {
                     out.append(
                         Finding(
                             id: "location-shadow:\(label)", severity: .critical,

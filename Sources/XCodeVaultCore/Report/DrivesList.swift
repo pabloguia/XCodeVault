@@ -122,7 +122,7 @@ public struct DrivesList: Sendable, Equatable {
         switch check.state {
         case .absent: "externaldrive.badge.xmark"
         case .verified, .movedMountPoint: "externaldrive.badge.checkmark"
-        case .foreign, .ambiguous, .sentinelMissing: "externaldrive.badge.exclamationmark"
+        case .foreign, .ambiguous, .sentinelMissing, .unreadable: "externaldrive.badge.exclamationmark"
         }
     }
 

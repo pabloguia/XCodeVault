@@ -442,7 +442,8 @@ final class R6AppModelTests: XCTestCase {
     private func world(_ tmp: TempDir, vault: VaultVolume, volume: String? = nil, registered: Bool = true) -> LiveOperations.FolderStepWorld {
         let mountPoint = tmp.path
         return LiveOperations.FolderStepWorld(
-            vault: { _ in registered ? vault : nil }, check: { R6DriveTests.verified($0, at: mountPoint) }, volumeUUID: { _ in volume ?? vault.volumeUUID })
+            vault: { _ in registered ? vault : nil }, check: { R6DriveTests.verified($0, at: mountPoint) }, volumeUUID: { _ in volume ?? vault.volumeUUID },
+            isMountPoint: { _ in true })
     }
 
     /// Fix round 2, A: the composed review — a missing standard folder is reviewed (against the vault directory, by a
@@ -476,6 +477,32 @@ final class R6AppModelTests: XCTestCase {
                 return OperationPreview()
             })
         XCTAssertEqual(asked.last, dir + "/DerivedData")
+    }
+
+    /// `standardFolderPlan` asks `exists`. A hung vault path must block before that call, not sit in previewing.
+    func testAPreviewTimeoutBlocksBeforeAskingWhetherTheFolderExists() {
+        let tmp = TempDir()
+        let folder = tmp.dir("Vault")
+        BoundedIO.hangPathForTesting = folder
+        BoundedIO.timeoutOverrideForTesting = 0.3
+        defer {
+            BoundedIO.hangPathForTesting = nil
+            BoundedIO.timeoutOverrideForTesting = nil
+        }
+        var askedExists = false
+        let started = Date()
+        let p = LiveOperations.preview(
+            .setDerivedData, OperationInputs(folder: folder),
+            exists: { _ in
+                askedExists = true
+                return true
+            },
+            filesystem: { _ in nil },
+            core: { _, _ in OperationPreview() })
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        XCTAssertFalse(askedExists, "exists must not run on a path that did not answer")
+        XCTAssertTrue(p.blockers.contains { String(describing: $0).contains("did not answer") }, "\(p.blockers)")
+        XCTAssertNil(p.prepared)
     }
 
     /// Fix round 2, A and N1: the run creates the folder on the verified vault, then reaches its `then` step; on another
@@ -620,7 +647,7 @@ final class R6AppModelTests: XCTestCase {
             m.openPreparation(try assessment(m, "disk6"), option: .eraseDisk(disk: "disk6"))
             await eventually("the stick review") { m.pendingDiskPlan != nil }
             m.operationSheet?.diskChanged = true
-            m.previewDriveOperation()
+            await m.previewDriveOperation()
             XCTAssertEqual(m.operationBlockers, [.diskChanged])
             fits("disk changed")
             m.closeOperationSheet()

@@ -141,6 +141,24 @@ public struct RuntimeOperations: Sendable {
         return false
     }
 
+    /// Timeout is not "mounted" and not "unmounted": the caller must refuse as unknown.
+    public static func unmountedOrDidNotAnswer(destination: String, isMountPoint: @escaping @Sendable (String) -> Bool = { MountStatus.isMountPoint($0) })
+        throws -> Bool
+    {
+        if Scanner.ioNeedsBound(destination) {
+            switch BoundedIO.probe(
+                path: destination, timeout: BoundedIO.externalTimeout,
+                { isNotOnAMountedVolume(destination: destination, isMountPoint: isMountPoint) })
+            {
+            case .timedOut:
+                throw RuntimeOperationError("\(destination) did not answer. Reconnect the volume or wait until it answers.")
+            case .value(let answer):
+                return answer
+            }
+        }
+        return isNotOnAMountedVolume(destination: destination, isMountPoint: isMountPoint)
+    }
+
     // MARK: offload (the destructive one)
 
     /// Everything `preflightOffload` established, so `offload` re-derives nothing.
@@ -266,15 +284,15 @@ public struct RuntimeOperations: Sendable {
         identifier: String,
         library: String,
         installedRuntimes: [SimulatorRuntime],
-        isMountPoint: (String) -> Bool = MountStatus.isMountPoint,
+        isMountPoint: @escaping @Sendable (String) -> Bool = { MountStatus.isMountPoint($0) },
         listLibrary: (String) throws -> [RuntimeInstaller] = RuntimeOperations.library(at:),
         imageIsReadable: ((String) throws -> Bool)? = nil,
-        volumeUUIDAt: (String) -> String? = MountStatus.volumeUUID(at:)
+        volumeUUIDAt: @escaping @Sendable (String) -> String? = MountStatus.volumeUUID(at:)
     ) throws -> (plan: OffloadPlan, warnings: [String]) {
         guard let rt = installedRuntimes.first(where: { $0.identifier == identifier }) else {
             throw RuntimeOperationError("No installed runtime with identifier \(identifier).")
         }
-        guard !RuntimeOperations.isNotOnAMountedVolume(destination: library, isMountPoint: isMountPoint) else {
+        guard try !RuntimeOperations.unmountedOrDidNotAnswer(destination: library, isMountPoint: isMountPoint) else {
             throw RuntimeOperationError(
                 "\(library) is under /Volumes but no volume is mounted there — most likely a mount-point directory left behind by an unclean eject. "
                     + "The runtime is NOT deleted. Reconnect the drive and check `xcodevaultctl volumes`.")
@@ -297,7 +315,18 @@ public struct RuntimeOperations: Sendable {
         // Resolved here, at preflight, and not at journal-write time: this is the moment the
         // installer was verified readable, so it is the moment whose answer the journal should
         // carry. A lookup done later would describe whatever is mounted then.
-        let volumeUUID = volumeUUIDAt(inst.path)
+        let volumeUUID: String?
+        if Scanner.ioNeedsBound(inst.path) {
+            switch BoundedIO.probe(path: inst.path, timeout: BoundedIO.externalTimeout, { volumeUUIDAt(inst.path) }) {
+            case .timedOut:
+                throw RuntimeOperationError(
+                    "\(inst.path) did not answer. The runtime is NOT deleted. Reconnect the volume or wait until it answers.")
+            case .value(let uuid):
+                volumeUUID = uuid
+            }
+        } else {
+            volumeUUID = volumeUUIDAt(inst.path)
+        }
         if volumeUUID == nil {
             warnings.append(
                 "The filesystem holding \(inst.path) reports no volume UUID, so the journal cannot record which drive this "
@@ -341,8 +370,8 @@ public struct RuntimeOperations: Sendable {
     @discardableResult
     public func offload(
         _ plan: OffloadPlan, confirmedByUser confirmation: OffloadConfirmation,
-        volumeUUIDAt: (String) -> String? = MountStatus.volumeUUID(at:),
-        isMountPoint: (String) -> Bool = MountStatus.isMountPoint
+        volumeUUIDAt: @escaping @Sendable (String) -> String? = { MountStatus.volumeUUID(at: $0) },
+        isMountPoint: @escaping @Sendable (String) -> Bool = { MountStatus.isMountPoint($0) }
     ) throws -> CommandResult {
         // Re-validated here, not just in the preflight. `OffloadPlan` is `Sendable` and all-`let`
         // — designed to be held and passed — so "was true when checked" is not "is true now". In
@@ -357,7 +386,7 @@ public struct RuntimeOperations: Sendable {
         // predicate was constantly false and deleting these four lines left the suite green — on the
         // guard defending "the vault was unplugged between the preflight and the confirmation",
         // which is the #26 family.
-        guard !RuntimeOperations.isNotOnAMountedVolume(destination: installerDirectory, isMountPoint: isMountPoint) else {
+        guard try !RuntimeOperations.unmountedOrDidNotAnswer(destination: installerDirectory, isMountPoint: isMountPoint) else {
             throw RuntimeOperationError(
                 "\(installerDirectory) is no longer a mounted volume. Nothing was deleted — the runtime is intact. "
                     + "Reconnect the drive and run the offload again.")
@@ -382,7 +411,19 @@ public struct RuntimeOperations: Sendable {
         // and cannot be read now is not a match either. `notRecorded` proceeds — an entry from before
         // the field existed, or a filesystem that reports no UUID, and refusing there would break
         // offload on those machines for a check that was never possible.
-        switch MountStatus.compareVolumeIdentity(recorded: plan.installerVolumeUUID, found: volumeUUIDAt(plan.installerPath)) {
+        let foundUUID: String?
+        if Scanner.ioNeedsBound(plan.installerPath) {
+            switch BoundedIO.probe(path: plan.installerPath, timeout: BoundedIO.externalTimeout, { volumeUUIDAt(plan.installerPath) }) {
+            case .timedOut:
+                throw RuntimeOperationError(
+                    "\(plan.installerPath) did not answer. Nothing was deleted — the runtime is intact. Reconnect the volume or wait until it answers.")
+            case .value(let uuid):
+                foundUUID = uuid
+            }
+        } else {
+            foundUUID = volumeUUIDAt(plan.installerPath)
+        }
+        switch MountStatus.compareVolumeIdentity(recorded: plan.installerVolumeUUID, found: foundUUID) {
         case .notRecorded, .matches:
             break
         case .differs(let recorded, let found):
@@ -428,7 +469,7 @@ public struct RuntimeOperations: Sendable {
     /// directory cannot be staged for real without privilege this tool refuses to take.
     public func preflightExport(
         _ req: ExportRequest, freeBytesAtDestination: UInt64?, installedRuntimes: [SimulatorRuntime] = [],
-        isMountPoint: (String) -> Bool = MountStatus.isMountPoint
+        isMountPoint: @escaping @Sendable (String) -> Bool = { MountStatus.isMountPoint($0) }
     ) throws -> [String] {
         var w: [String] = []
         let caps = xcode.capabilities
@@ -454,18 +495,41 @@ public struct RuntimeOperations: Sendable {
         // that check passes and the export proceeds onto the internal disk; and when the volume is
         // gone entirely, `statfs` fails, the predicate is false, and the existence check answers. So
         // this ordering only ever replaces a vaguer message with a more precise one.
-        if RuntimeOperations.isNotOnAMountedVolume(destination: req.destination, isMountPoint: isMountPoint) {
+        if try RuntimeOperations.unmountedOrDidNotAnswer(destination: req.destination, isMountPoint: isMountPoint) {
             throw RuntimeOperationError(
                 "\(req.destination) is under /Volumes but no volume is mounted there — most likely a mount-point directory left behind by an unclean "
                     + "eject, or a name that is not a volume at all. Exporting here would write the installer to the internal disk under a path that "
                     + "reads like a drive. Check `xcodevaultctl volumes`.")
         }
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: req.destination, isDirectory: &isDir), isDir.boolValue else {
+        let existsAsDir: Bool
+        if Scanner.ioNeedsBound(req.destination) {
+            switch BoundedIO.fileExists(atPath: req.destination, timeout: BoundedIO.externalTimeout) {
+            case .timedOut:
+                throw RuntimeOperationError("\(req.destination) did not answer. Reconnect the volume or wait until it answers.")
+            case .value(let found):
+                existsAsDir = found.exists && found.isDirectory
+            }
+        } else {
+            var isDir: ObjCBool = false
+            existsAsDir = FileManager.default.fileExists(atPath: req.destination, isDirectory: &isDir) && isDir.boolValue
+        }
+        guard existsAsDir else {
             throw RuntimeOperationError("Destination \(req.destination) is not an existing directory.")
         }
-        guard FileManager.default.isWritableFile(atPath: req.destination) else {
+        guard let writable = Scanner.writableIfAnswered(req.destination) else {
+            throw RuntimeOperationError("\(req.destination) did not answer. Reconnect the volume or wait until it answers.")
+        }
+        guard writable else {
             throw RuntimeOperationError("Destination \(req.destination) is not writable.")
+        }
+        var freeBytes = freeBytesAtDestination
+        if Scanner.ioNeedsBound(req.destination) {
+            switch BoundedIO.probe(path: req.destination, timeout: BoundedIO.externalTimeout, { MountStatus.space(at: req.destination)?.free }) {
+            case .timedOut:
+                throw RuntimeOperationError("\(req.destination) did not answer. Reconnect the volume or wait until it answers.")
+            case .value(let bytes):
+                if freeBytes == nil { freeBytes = bytes }
+            }
         }
         // Rule 6: a path is not a volume. When an external volume goes away uncleanly, macOS can
         // leave its mount-point directory behind on the boot volume — and `fileExists` cannot tell
@@ -477,10 +541,21 @@ public struct RuntimeOperations: Sendable {
         // Refused rather than warned, because the whole point of exporting is to move bytes OFF the
         // internal volume; doing the opposite silently defeats the operation. A destination genuinely
         // on the boot volume is still reachable by any path outside /Volumes.
-        if let fs = MountStatus.filesystem(containing: req.destination) {
+        let fs: MountStatus.FilesystemInfo?
+        if Scanner.ioNeedsBound(req.destination) {
+            switch BoundedIO.probe(path: req.destination, timeout: BoundedIO.externalTimeout, { MountStatus.filesystem(containing: req.destination) }) {
+            case .timedOut:
+                throw RuntimeOperationError("\(req.destination) did not answer. Reconnect the volume or wait until it answers.")
+            case .value(let found):
+                fs = found
+            }
+        } else {
+            fs = MountStatus.filesystem(containing: req.destination)
+        }
+        if let fs {
             w.append("Destination resolves to \(fs.mountPoint) (\(fs.typeName)\(fs.isReadOnly ? ", read-only" : "")).")
         }
-        if let free = freeBytesAtDestination, free < 12_000_000_000 {
+        if let free = freeBytes, free < 12_000_000_000 {
             w.append("Only \(ByteCount.english(free)) free at the destination; runtime images are 5–25 GB.")
         }
         // The internal cost of an export is not one number: it depends entirely on whether the
@@ -602,8 +677,25 @@ public struct RuntimeOperations: Sendable {
         guard xcode.capabilities.importPlatform else {
             throw RuntimeOperationError("Xcode \(xcode.version) does not support -importPlatform (feature-detected).")
         }
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: dmg), let size = attrs[.size] as? UInt64 else {
-            throw RuntimeOperationError("\(dmg) does not exist.")
+        let size: UInt64
+        if Scanner.ioNeedsBound(dmg) {
+            switch BoundedIO.probe(
+                path: dmg, timeout: BoundedIO.externalTimeout,
+                {
+                    (try? FileManager.default.attributesOfItem(atPath: dmg))?[.size] as? UInt64
+                }
+            ) {
+            case .timedOut:
+                throw RuntimeOperationError("\(dmg) did not answer. Reconnect the volume or wait until it answers.")
+            case .value(let found):
+                guard let found else { throw RuntimeOperationError("\(dmg) does not exist.") }
+                size = found
+            }
+        } else {
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: dmg), let found = attrs[.size] as? UInt64 else {
+                throw RuntimeOperationError("\(dmg) does not exist.")
+            }
+            size = found
         }
         guard dmg.lowercased().hasSuffix(".dmg") else { throw RuntimeOperationError("\(dmg) is not a .dmg installer.") }
         var w: [String] = []
@@ -647,7 +739,19 @@ public struct RuntimeOperations: Sendable {
     /// directories (observed 2026-09-06: `-exportPath` writes a bundle whose
     /// `Restore/<Platform>SimulatorRuntime_Cryptex.dmg` is the image `-importPlatform` takes).
     public static func library(at dir: String) throws -> [RuntimeInstaller] {
-        let names = try FileManager.default.contentsOfDirectory(atPath: dir)
+        let names: [String]
+        if Scanner.ioNeedsBound(dir) {
+            switch BoundedIO.contentsOfDirectory(atPath: dir, timeout: BoundedIO.externalTimeout) {
+            case .timedOut:
+                throw RuntimeOperationError("\(dir) did not answer. Reconnect the volume or wait until it answers.")
+            case .value(nil):
+                throw RuntimeOperationError("\(dir) could not be listed.")
+            case .value(let listed?):
+                names = listed
+            }
+        } else {
+            names = try FileManager.default.contentsOfDirectory(atPath: dir)
+        }
         var out: [RuntimeInstaller] = []
         for n in names {
             let p = dir + "/" + n

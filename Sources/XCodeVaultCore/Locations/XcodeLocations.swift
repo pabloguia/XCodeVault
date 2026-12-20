@@ -145,18 +145,51 @@ public struct XcodeLocations: Sendable, Codable, Equatable {
         guard let path else { return [] }
         var isDir: ObjCBool = false
         guard path.hasPrefix("/") else { throw RuntimeOperationError("Use an absolute path.") }
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else {
+        let existsAsDir: Bool
+        if Scanner.ioNeedsBound(path) {
+            switch BoundedIO.fileExists(atPath: path, timeout: BoundedIO.externalTimeout) {
+            case .timedOut:
+                throw RuntimeOperationError("\(path) did not answer. Reconnect the volume or wait until it answers.")
+            case .value(let found):
+                existsAsDir = found.exists && found.isDirectory
+            }
+        } else {
+            existsAsDir = FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+        }
+        guard existsAsDir else {
             throw RuntimeOperationError("\(path) is not an existing directory.")
         }
-        guard FileManager.default.isWritableFile(atPath: path) else { throw RuntimeOperationError("\(path) is not writable.") }
+        guard let writable = Scanner.writableIfAnswered(path) else {
+            throw RuntimeOperationError("\(path) did not answer. Reconnect the volume or wait until it answers.")
+        }
+        guard writable else { throw RuntimeOperationError("\(path) is not writable.") }
         var w: [String] = []
         // Resolve symlinks before deciding where the path really lives (a symlink into /Volumes must not bypass the check).
-        let resolved =
-            (try? PathSafety.canonicalize(path)).flatMap {
-                realpath($0, nil).map { r in
-                    defer { free(r) }; return String(cString: r)
-                }
-            } ?? path
+        let resolved: String
+        if Scanner.ioNeedsBound(path) {
+            switch BoundedIO.probe(
+                path: path, timeout: BoundedIO.externalTimeout,
+                {
+                    (try? PathSafety.canonicalize(path)).flatMap {
+                        realpath($0, nil).map { r in
+                            defer { free(r) }; return String(cString: r)
+                        }
+                    } ?? path
+                })
+            {
+            case .timedOut:
+                throw RuntimeOperationError("\(path) did not answer. Reconnect the volume or wait until it answers.")
+            case .value(let found):
+                resolved = found
+            }
+        } else {
+            resolved =
+                (try? PathSafety.canonicalize(path)).flatMap {
+                    realpath($0, nil).map { r in
+                        defer { free(r) }; return String(cString: r)
+                    }
+                } ?? path
+        }
         // UNPINNED, knowingly — the call, not the rule.
         //
         // `shadowDataRefusal` itself is covered (both directions). Deleting THIS LINE fails no
@@ -550,28 +583,64 @@ public struct XcodeLocations: Sendable, Codable, Equatable {
         guard (intermediates as NSString).lastPathComponent == "Intermediates", (intermediates as NSString).deletingLastPathComponent == bulk else {
             throw RuntimeOperationError("Intermediates must be a folder named Intermediates inside the external DerivedData folder.")
         }
-        var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: intermediates, isDirectory: &isDir) {
-            guard isDir.boolValue else { throw RuntimeOperationError("\(intermediates) exists and is not a folder.") }
+        let exists: (exists: Bool, isDirectory: Bool)
+        if Scanner.ioNeedsBound(intermediates) {
+            switch BoundedIO.fileExists(atPath: intermediates, timeout: BoundedIO.externalTimeout) {
+            case .timedOut:
+                throw RuntimeOperationError("\(intermediates) did not answer. Reconnect the volume or wait until it answers.")
+            case .value(let found):
+                exists = found
+            }
+        } else {
+            var isDir: ObjCBool = false
+            exists = (FileManager.default.fileExists(atPath: intermediates, isDirectory: &isDir), isDir.boolValue)
+        }
+        if exists.exists {
+            guard exists.isDirectory else { throw RuntimeOperationError("\(intermediates) exists and is not a folder.") }
             return
         }
         try FileManager.default.createDirectory(atPath: intermediates, withIntermediateDirectories: false)
     }
 
     private static func requireDirectory(_ path: String) throws {
-        var isDir: ObjCBool = false
         guard path.hasPrefix("/") else { throw RuntimeOperationError("Use an absolute path.") }
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else {
+        let existsAsDir: Bool
+        if Scanner.ioNeedsBound(path) {
+            switch BoundedIO.fileExists(atPath: path, timeout: BoundedIO.externalTimeout) {
+            case .timedOut:
+                throw RuntimeOperationError("\(path) did not answer. Reconnect the volume or wait until it answers.")
+            case .value(let found):
+                existsAsDir = found.exists && found.isDirectory
+            }
+        } else {
+            var isDir: ObjCBool = false
+            existsAsDir = FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+        }
+        guard existsAsDir else {
             throw RuntimeOperationError("\(path) is not an existing directory.")
         }
-        guard FileManager.default.isWritableFile(atPath: path) else { throw RuntimeOperationError("\(path) is not writable.") }
+        guard let writable = Scanner.writableIfAnswered(path) else {
+            throw RuntimeOperationError("\(path) did not answer. Reconnect the volume or wait until it answers.")
+        }
+        guard writable else { throw RuntimeOperationError("\(path) is not writable.") }
     }
 
     /// An existing products folder has to be a writable directory. The usual folder may still be missing: Run creates
     /// it, and only on the internal volume. Any other missing folder is refused.
     private static func acceptProductsDirectory(_ products: String, home: String) throws {
-        var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: products, isDirectory: &isDir) {
+        let exists: Bool
+        if Scanner.ioNeedsBound(products) {
+            switch BoundedIO.fileExists(atPath: products, timeout: BoundedIO.externalTimeout) {
+            case .timedOut:
+                throw RuntimeOperationError("\(products) did not answer. Reconnect the volume or wait until it answers.")
+            case .value(let found):
+                exists = found.exists
+            }
+        } else {
+            var isDir: ObjCBool = false
+            exists = FileManager.default.fileExists(atPath: products, isDirectory: &isDir)
+        }
+        if exists {
             try requireDirectory(products)
             return
         }
@@ -583,10 +652,21 @@ public struct XcodeLocations: Sendable, Codable, Equatable {
 
     /// A products folder that does not exist yet is placed by its parent, so an external parent is still refused.
     private static func resolveForPlacement(_ path: String) -> String {
-        if FileManager.default.fileExists(atPath: path) { return resolve(path) }
+        if pathExists(path) { return resolve(path) }
         let parent = (path as NSString).deletingLastPathComponent
-        guard parent != path, FileManager.default.fileExists(atPath: parent) else { return path }
+        guard parent != path, pathExists(parent) else { return path }
         return (resolve(parent) as NSString).appendingPathComponent((path as NSString).lastPathComponent)
+    }
+
+    /// Timeout is treated as present so placement still runs the bounded refusal rather than calling a wedged path missing.
+    private static func pathExists(_ path: String) -> Bool {
+        if Scanner.ioNeedsBound(path) {
+            switch BoundedIO.fileExists(atPath: path, timeout: BoundedIO.externalTimeout) {
+            case .timedOut: return true
+            case .value(let found): return found.exists
+            }
+        }
+        return FileManager.default.fileExists(atPath: path)
     }
 
     private static func sameDirectory(_ a: String, _ b: String) -> Bool {

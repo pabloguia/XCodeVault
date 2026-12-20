@@ -39,8 +39,8 @@ public enum VaultFolderPrecreate {
 
     public static func createBeforeOwnership(
         mountPoint mp: String, volumeUUID uuid: String, journal: Journal = Journal(),
-        isMountPoint: (String) -> Bool = { MountStatus.isMountPoint($0) },
-        volumeUUIDAt: (String) -> String? = { MountStatus.volumeUUID(at: $0) },
+        isMountPoint: @escaping @Sendable (String) -> Bool = { MountStatus.isMountPoint($0) },
+        volumeUUIDAt: @escaping @Sendable (String) -> String? = { MountStatus.volumeUUID(at: $0) },
         rootIsWritable: (String) -> Bool = { access($0, W_OK) == 0 }, uid: uid_t = getuid(),
         folderName: String = VaultFolderName.suggested, host: () -> String? = { HostFingerprint.current() },
         volumesRoot: String = "/Volumes"  // only a test passes another
@@ -50,9 +50,27 @@ public enum VaultFolderPrecreate {
             return .skipped("\(mp) is not a drive mounted directly under /Volumes.")
         }
         // A positive identity assertion that fails closed (the same reasoning as `VaultRegistry.register`): a nil, a
-        // different volume or an unmounted directory all refuse.
-        guard isMountPoint(mp) else { return .skipped("\(mp) is not mounted.") }
-        guard let now = volumeUUIDAt(mp), now.caseInsensitiveCompare(uuid) == .orderedSame else {
+        // different volume or an unmounted directory all refuse. A wedged `getattrlist` does not return.
+        let mounted: Bool
+        if Scanner.ioNeedsBound(mp) {
+            switch BoundedIO.probe(path: mp, timeout: BoundedIO.externalTimeout, { isMountPoint(mp) }) {
+            case .timedOut: return .skipped("\(mp) did not answer.")
+            case .value(let answer): mounted = answer
+            }
+        } else {
+            mounted = isMountPoint(mp)
+        }
+        guard mounted else { return .skipped("\(mp) is not mounted.") }
+        let now: String?
+        if Scanner.ioNeedsBound(mp) {
+            switch BoundedIO.probe(path: mp, timeout: BoundedIO.externalTimeout, { volumeUUIDAt(mp) }) {
+            case .timedOut: return .skipped("\(mp) did not answer.")
+            case .value(let found): now = found
+            }
+        } else {
+            now = volumeUUIDAt(mp)
+        }
+        guard let now, now.caseInsensitiveCompare(uuid) == .orderedSame else {
             return .skipped("\(mp) is not the volume you chose.")
         }
         if let problem = VaultFolderName.problem(folderName) { return .skipped(VaultFolderName.message(for: problem) ?? "The folder name is not usable.") }
@@ -77,7 +95,25 @@ public enum VaultFolderPrecreate {
         guard lstat(dir, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == uid else {
             return .failed("\(dir) was made, but is not a directory of yours; check it before going on.")
         }
-        guard isMountPoint(mp), let after = volumeUUIDAt(mp), after.caseInsensitiveCompare(uuid) == .orderedSame else {
+        let stillMounted: Bool
+        if Scanner.ioNeedsBound(mp) {
+            switch BoundedIO.probe(path: mp, timeout: BoundedIO.externalTimeout, { isMountPoint(mp) }) {
+            case .timedOut: stillMounted = false
+            case .value(let answer): stillMounted = answer
+            }
+        } else {
+            stillMounted = isMountPoint(mp)
+        }
+        let after: String?
+        if Scanner.ioNeedsBound(mp) {
+            switch BoundedIO.probe(path: mp, timeout: BoundedIO.externalTimeout, { volumeUUIDAt(mp) }) {
+            case .timedOut: after = nil
+            case .value(let found): after = found
+            }
+        } else {
+            after = volumeUUIDAt(mp)
+        }
+        guard stillMounted, let after, after.caseInsensitiveCompare(uuid) == .orderedSame else {
             _ = try? journal.record(
                 kind: .migration, state: .failed, summary: "vault folder made, but the volume could not be confirmed afterwards: \(dir)", paths: [dir],
                 detail: [VaultDirectoryRefusal.volumeUUIDKey: uuid])

@@ -102,17 +102,24 @@ public struct CleanPlanner: Sendable {
             if let mounts = item.usage?.skippedMountPoints, !mounts.isEmpty {
                 skipped.append("\(item.path): contains mount points (\(mounts.joined(separator: ", "))) — never cleaned"); continue
             }
-            let children = granular && ["derivedData", "deviceSupport"].contains(c.id) ? childActions(of: item, category: c) : nil
-            if let children, !children.isEmpty {
-                actions += children
-            } else {
-                let method: CleanAction.Method = CleanPlanner.deviceSetCategories.contains(c.id) ? .simctlDeleteAllInDeviceSet : .removePath
-                actions.append(
-                    CleanAction(
-                        method: method, categoryID: c.id, categoryName: c.name, path: item.path, bytes: item.allocatedBytes,
-                        isExperimental: c.isExperimental, risk: c.deletionRisk, requiresRoot: c.privilege == .root,
-                        notes: c.notes))
+            if granular && ["derivedData", "deviceSupport"].contains(c.id) {
+                switch childActions(of: item, category: c) {
+                case .unanswered:
+                    skipped.append("\(item.path): did not answer — never cleaned")
+                    continue
+                case .listed(let children) where !children.isEmpty:
+                    actions += children
+                    continue
+                case .listed, .unavailable:
+                    break
+                }
             }
+            let method: CleanAction.Method = CleanPlanner.deviceSetCategories.contains(c.id) ? .simctlDeleteAllInDeviceSet : .removePath
+            actions.append(
+                CleanAction(
+                    method: method, categoryID: c.id, categoryName: c.name, path: item.path, bytes: item.allocatedBytes,
+                    isExperimental: c.isExperimental, risk: c.deletionRisk, requiresRoot: c.privilege == .root,
+                    notes: c.notes))
         }
         if actions.contains(where: { $0.categoryID == "derivedData" }) {
             warnings.append("DerivedData is rebuilt on the next build; the first build of each project will be a full build.")
@@ -153,14 +160,50 @@ public struct CleanPlanner: Sendable {
         return CleanPlan(actions: actions, skipped: skipped, warnings: warnings)
     }
 
-    func childActions(of item: StorageItem, category: StorageCategory) -> [CleanAction]? {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: item.path) else { return nil }
+    enum ChildListing {
+        case listed([CleanAction])
+        case unanswered
+        case unavailable
+    }
+
+    func childActions(of item: StorageItem, category: StorageCategory) -> ChildListing {
+        let names: [String]
+        if Scanner.ioNeedsBound(item.path) {
+            switch BoundedIO.contentsOfDirectory(atPath: item.path, timeout: BoundedIO.externalTimeout) {
+            case .timedOut: return .unanswered
+            case .value(let listed):
+                guard let listed else { return .unavailable }
+                names = listed
+            }
+        } else {
+            guard let listed = try? FileManager.default.contentsOfDirectory(atPath: item.path) else { return .unavailable }
+            names = listed
+        }
         var out: [CleanAction] = []
         for n in names.sorted() where !n.hasPrefix(".") {
             let p = item.path + "/" + n
-            var st = stat(); guard lstat(p, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { continue }
+            let isDir: Bool
+            if Scanner.ioNeedsBound(p) {
+                switch BoundedIO.lstatMode(atPath: p, timeout: BoundedIO.externalTimeout) {
+                case .timedOut: return .unanswered
+                case .value(let mode):
+                    isDir = mode.map { ($0 & S_IFMT) == S_IFDIR } ?? false
+                }
+            } else {
+                var st = stat()
+                isDir = lstat(p, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
+            }
+            guard isDir else { continue }
             // Keep DerivedData's shared module cache & symbol cache out of granular lists (they are cheap and shared).
-            let u = DiskUsage.measure(p)?.allocatedBytes ?? 0
+            let u: UInt64
+            if Scanner.ioNeedsBound(p) {
+                switch BoundedIO.probe(path: p, timeout: BoundedIO.externalTimeout, { DiskUsage.measure(p)?.allocatedBytes ?? 0 }) {
+                case .timedOut: return .unanswered
+                case .value(let bytes): u = bytes
+                }
+            } else {
+                u = DiskUsage.measure(p)?.allocatedBytes ?? 0
+            }
             guard u > 0 else { continue }
             out.append(
                 CleanAction(
@@ -168,7 +211,7 @@ public struct CleanPlanner: Sendable {
                     isExperimental: category.isExperimental, risk: category.deletionRisk,
                     requiresRoot: category.privilege == .root, notes: []))
         }
-        return out
+        return .listed(out)
     }
 }
 
@@ -361,7 +404,25 @@ public struct CleanExecutor: Sendable {
             throw CleanError("\(a.path) needs \(needs.label). `clean` never runs root actions; see `xcodevaultctl permissions`.")
         }
         var st = stat()
-        guard lstat(a.path, &st) == 0 else { throw CleanError("\(a.path) no longer exists") }
+        if Scanner.ioNeedsBound(a.path) {
+            switch BoundedIO.probe(
+                path: a.path, timeout: BoundedIO.externalTimeout,
+                {
+                    var hung = stat()
+                    guard lstat(a.path, &hung) == 0 else { return Optional<(mode_t, uid_t)>.none }
+                    return (hung.st_mode, hung.st_uid)
+                }
+            ) {
+            case .timedOut:
+                throw CleanError("\(a.path) did not answer — refusing rather than assuming it is still there")
+            case .value(let found):
+                guard let found else { throw CleanError("\(a.path) no longer exists") }
+                st.st_mode = found.0
+                st.st_uid = found.1
+            }
+        } else {
+            guard lstat(a.path, &st) == 0 else { throw CleanError("\(a.path) no longer exists") }
+        }
         guard (st.st_mode & S_IFMT) != S_IFLNK else { throw CleanError("\(a.path) is a symlink — refusing") }
         // No seam. `/` is a real mount point on every Mac, exists, and is not a symlink, so this
         // rule is reachable with the real `MountStatus` and needs no injectable answer. An
@@ -374,7 +435,7 @@ public struct CleanExecutor: Sendable {
         // Three-valued as of issue #25: the `Bool` form collapses "could not read the attribute"
         // into "not a mount point", and in a `guard !…` on a deletion path that collapse is the
         // difference between refusing and deleting the contents of a mounted volume.
-        switch MountStatus.mountAnswer(a.path) {
+        switch Scanner.mountAnswerIfAnswered(a.path) {
         case .isMountPoint: throw CleanError("\(a.path) is a mount point — refusing")
         case .undetermined:
             throw CleanError("\(a.path): could not determine whether it is a mount point — refusing rather than assuming it is not")
@@ -388,11 +449,33 @@ public struct CleanExecutor: Sendable {
         guard c.containsPath(a.path, home: home) else {
             throw CleanError("\(a.path) is not a path of \(c.name).\(c.containmentShapeHint) — refusing")
         }
-        let canonical = try PathSafety.canonicalize(a.path)
+        let canonical: String
+        if Scanner.ioNeedsBound(a.path) {
+            switch BoundedIO.probe(path: a.path, timeout: BoundedIO.externalTimeout, { try? PathSafety.canonicalize(a.path) }) {
+            case .timedOut:
+                throw CleanError("\(a.path) did not answer — refusing rather than assuming its canonical path")
+            case .value(let resolved):
+                guard let resolved else { throw CleanError("\(a.path) could not be canonicalized — refusing") }
+                canonical = resolved
+            }
+        } else {
+            canonical = try PathSafety.canonicalize(a.path)
+        }
         let forbidden = CatalogRules.neverSymlink.compactMap { try? PathSafety.canonicalize($0.expandingTilde(home: home)) }
         guard !forbidden.contains(canonical) else { throw CleanError("\(a.path) is a protected directory — refusing") }
-        if let u = DiskUsage.measure(a.path), !u.skippedMountPoints.isEmpty {
-            throw CleanError("\(a.path) contains mount points (\(u.skippedMountPoints.joined(separator: ", "))) — refusing")
+        let skippedMounts: [String]
+        if Scanner.ioNeedsBound(a.path) {
+            switch BoundedIO.probe(path: a.path, timeout: BoundedIO.externalTimeout, { DiskUsage.measure(a.path)?.skippedMountPoints ?? [] }) {
+            case .timedOut:
+                throw CleanError("\(a.path) did not answer — refusing rather than assuming it contains no mount points")
+            case .value(let mounts):
+                skippedMounts = mounts
+            }
+        } else {
+            skippedMounts = DiskUsage.measure(a.path)?.skippedMountPoints ?? []
+        }
+        if !skippedMounts.isEmpty {
+            throw CleanError("\(a.path) contains mount points (\(skippedMounts.joined(separator: ", "))) — refusing")
         }
     }
 }

@@ -129,25 +129,107 @@ public struct Scanner: Sendable {
     /// - Returns: the device roots, and a description of why enumeration failed when it did. A
     ///   device set that simply is not there is not a failure and reports no error; one that exists
     ///   and cannot be read is, and the caller turns that into a user-visible warning.
+    /// True when I/O on `path` can stall on a wedged external volume: the path is under `/Volumes`,
+    /// a test hang path, or a home symlink that resolves onto one. Resolving the symlink is itself
+    /// bounded: a wedged target makes `realpath` stall too.
+    public static func ioNeedsBound(_ path: String) -> Bool {
+        if path.hasPrefix("/Volumes/") || BoundedIO.shouldHang(path) { return true }
+        switch BoundedIO.probe(path: path, timeout: BoundedIO.externalTimeout, { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }) {
+        case .timedOut: return true
+        case .value(let resolved): return resolved.hasPrefix("/Volumes/") || BoundedIO.shouldHang(resolved)
+        }
+    }
+
+    /// `nil` when the path did not answer. The app's review uses this so a wedged vault is a blocker, not a missing folder.
+    public static func existenceIfAnswered(_ path: String) -> (exists: Bool, isDirectory: Bool)? {
+        switch BoundedIO.fileExists(atPath: path, timeout: BoundedIO.externalTimeout) {
+        case .timedOut: return nil
+        case .value(let found): return found
+        }
+    }
+
+    /// `nil` when the path did not answer. A timeout is not "not writable".
+    public static func writableIfAnswered(_ path: String) -> Bool? {
+        if ioNeedsBound(path) {
+            switch BoundedIO.isWritableFile(atPath: path, timeout: BoundedIO.externalTimeout) {
+            case .timedOut: return nil
+            case .value(let writable): return writable
+            }
+        }
+        return FileManager.default.isWritableFile(atPath: path)
+    }
+
+    /// A wedged `getattrlist` does not return. Timeout is `.undetermined`, never "not a mount point".
+    public static func mountAnswerIfAnswered(_ path: String) -> MountStatus.MountAnswer {
+        if ioNeedsBound(path) {
+            switch BoundedIO.probe(path: path, timeout: BoundedIO.externalTimeout, { MountStatus.mountAnswer(path) }) {
+            case .timedOut: return .undetermined
+            case .value(let answer): return answer
+            }
+        }
+        return MountStatus.mountAnswer(path)
+    }
+
     static func deviceRoots(in deviceSet: String) -> (roots: [String], error: String?) {
         let names: [String]
-        do { names = try FileManager.default.contentsOfDirectory(atPath: deviceSet) } catch {
-            var st = stat()
-            let present = lstat(deviceSet, &st) == 0
-            return ([], present ? (error as NSError).localizedDescription : nil)
+        let bound = ioNeedsBound(deviceSet)
+        if bound {
+            switch BoundedIO.contentsOfDirectory(atPath: deviceSet, timeout: BoundedIO.externalTimeout) {
+            case .timedOut:
+                return ([], "\(deviceSet) did not answer")
+            case .value(nil):
+                switch BoundedIO.lstatMode(atPath: deviceSet, timeout: BoundedIO.externalTimeout) {
+                case .timedOut: return ([], "\(deviceSet) did not answer")
+                case .value(nil): return ([], nil)
+                case .value(.some): return ([], "\(deviceSet) could not be listed")
+                }
+            case .value(let listed?):
+                names = listed
+            }
+        } else {
+            do { names = try FileManager.default.contentsOfDirectory(atPath: deviceSet) } catch {
+                var st = stat()
+                let present = lstat(deviceSet, &st) == 0
+                return ([], present ? (error as NSError).localizedDescription : nil)
+            }
         }
-        return (
-            names
-                .filter { SimulatorNaming.isDeviceUDID($0) }
-                .sorted()
-                .map { deviceSet + "/" + $0 }
-                .filter {
-                    var st = stat(); return lstat($0, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
-                }, nil
-        )
+        var roots: [String] = []
+        for name in names.filter({ SimulatorNaming.isDeviceUDID($0) }).sorted() {
+            let root = deviceSet + "/" + name
+            if bound {
+                switch BoundedIO.lstatMode(atPath: root, timeout: BoundedIO.externalTimeout) {
+                case .timedOut: return ([], "\(deviceSet) did not answer")
+                case .value(let mode):
+                    if let mode, (mode & S_IFMT) == S_IFDIR { roots.append(root) }
+                }
+            } else {
+                var st = stat()
+                if lstat(root, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR { roots.append(root) }
+            }
+        }
+        return (roots, nil)
     }
 
     func resolve(categoryID: String, path: String, bootMountPoint: String?) -> StorageItem {
+        if Scanner.ioNeedsBound(path) {
+            switch BoundedIO.probe(
+                path: path, timeout: BoundedIO.externalTimeout,
+                {
+                    self.resolveUnbound(categoryID: categoryID, path: path, bootMountPoint: bootMountPoint)
+                })
+            {
+            case .timedOut:
+                return StorageItem(
+                    categoryID: categoryID, path: path, exists: true, isSymlink: false, symlinkTarget: nil,
+                    isMountPoint: false, mountStateUndetermined: true, usage: nil, volumeMountPoint: nil, onBootVolume: false)
+            case .value(let item):
+                return item
+            }
+        }
+        return resolveUnbound(categoryID: categoryID, path: path, bootMountPoint: bootMountPoint)
+    }
+
+    private func resolveUnbound(categoryID: String, path: String, bootMountPoint: String?) -> StorageItem {
         var st = stat()
         let exists = lstat(path, &st) == 0
         let isLink = exists && (st.st_mode & S_IFMT) == S_IFLNK

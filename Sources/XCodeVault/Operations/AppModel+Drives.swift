@@ -163,7 +163,9 @@ extension AppModel {
 
     /// The review of a drive kind, from the snapshot as last read. Core plans; the run reads the disks again
     /// (`DiskPreparation.execute`), so this can only be wrong about what the sheet shows, never about what runs.
-    static func drivePreview(_ kind: OperationKind, _ inputs: OperationInputs, snapshot: DriveSnapshot?, vaults: [VaultVolumeCheck]) -> OperationPreview {
+    nonisolated static func drivePreview(
+        _ kind: OperationKind, _ inputs: OperationInputs, snapshot: DriveSnapshot?, vaults: [VaultVolumeCheck]
+    ) -> OperationPreview {
         guard let snapshot else { return OperationPreview(blockers: [.driveGone]) }
         if kind == .useDrive {
             guard let uuid = inputs.driveVolumeUUID, let v = snapshot.volumes.first(where: { $0.volumeUUID == uuid }), let mp = v.mountPoint else {
@@ -180,7 +182,8 @@ extension AppModel {
             }
             return OperationPreview(
                 destination: mp + "/" + inputs.vaultFolderName, warnings: q.warnings,
-                prepared: .useDrive(v, folderName: inputs.vaultFolderName))
+                prepared: .useDrive(v, folderName: inputs.vaultFolderName),
+                helperStep: DriveRegistration.vaultFolderHelperStep(v, folderName: inputs.vaultFolderName))
         }
         guard let diskID = inputs.diskID, let option = inputs.driveOption, let disk = snapshot.disks.first(where: { $0.id == diskID }) else {
             return OperationPreview(blockers: [.driveGone])
@@ -239,7 +242,8 @@ extension AppModel {
         vaultFolderName = name
         guard operationSheet?.kind == .useDrive, operationSheet?.phase == .review else { return }
         operationSheet?.inputs.vaultFolderName = name
-        previewDriveOperation()
+        operationSheet?.isPreviewing = true
+        Task { await previewOperation() }
     }
 
     // MARK: - Ownership (d): nothing runs
@@ -276,8 +280,8 @@ extension AppModel {
     /// R8: the privileged step **Use This Drive**'s review offers first — the vault folder made by the helper, when the
     /// volume's root is not writable by the user (`DriveRegistration.vaultFolderHelperStep`); nil otherwise.
     var useDriveHelperStep: PrivilegedAction? {
-        guard let s = operationSheet, s.kind == .useDrive, case .useDrive(let volume, let folderName)? = s.preview?.prepared else { return nil }
-        return DriveRegistration.vaultFolderHelperStep(volume, folderName: folderName)
+        guard let s = operationSheet, s.kind == .useDrive else { return nil }
+        return s.preview?.helperStep
     }
 
     // MARK: - The form
@@ -298,9 +302,15 @@ extension AppModel {
 
     /// H1, the drive kinds' review: plan again, clear what was typed, and keep the plan the user previewed — or block the
     /// sheet for good when the disk or the target is not the one previewed.
-    func previewDriveOperation() {
+    func previewDriveOperation() async {
+        await previewOperation()
+    }
+
+    /// The sticky H1/N4 checks after a drive preview has been computed. The I/O of `drivePreview` itself may have run
+    /// off this actor.
+    func applyDrivePreview(_ computed: OperationPreview) {
         guard var s = operationSheet, s.phase == .review, s.kind.isDriveKind else { return }
-        var preview = Self.drivePreview(s.kind, s.inputs, snapshot: driveSnapshot, vaults: vaultChecks)
+        var preview = computed
         s.confirmationText = ""
         if case .diskPreparation(let plan, _)? = preview.prepared {
             if s.diskChanged || s.previewedPlan.map({ !Self.samePreview($0, plan) }) == true {

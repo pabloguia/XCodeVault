@@ -54,6 +54,8 @@ public enum PlanBlock: Sendable, Equatable {
     /// A different volume is mounted where the vault should be, or the vault's sentinel is gone (`foreign`,
     /// `sentinelMissing`): its name.
     case vaultReplaced(String)
+    /// The vault is mounted, but its sentinel did not answer (`unreadable`): its name. Not a replacement disk.
+    case vaultUnreadable(String)
     /// The drive has no recommended fix — what it offers erases data, or is the ownership setting the app does not run —
     /// so the choice is the user's, in Drives. The Plan never proposes an erase by itself.
     case chooseInDrives
@@ -278,6 +280,8 @@ public enum PlanBuilder {
             choose.action = .showDrives
             if let replaced = vaults.first(where: { $0.state == .foreign || $0.state == .sentinelMissing }) {
                 choose.state = .blocked(.vaultReplaced(replaced.volume.volumeName))
+            } else if let unread = vaults.first(where: { $0.state == .unreadable }) {
+                choose.state = .blocked(.vaultUnreadable(unread.volume.volumeName))
             } else if let offline = vaults.first(where: { !$0.isUsable }) {
                 choose.state = .blocked(.vaultOffline(offline.volume.volumeName))
             } else {

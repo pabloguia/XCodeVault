@@ -458,6 +458,25 @@ final class R6DriveTests: XCTestCase {
         XCTAssertThrowsError(try VaultLayout.createFolders(vaultDirectory: vault)) { XCTAssertTrue("\($0)".contains("Cannot create")) }
     }
 
+    /// Register can succeed, then the volume can disappear before the standard folders are made. Those mkdirs
+    /// must not land on a leftover `/Volumes/<name>` directory on the boot volume.
+    func testCreateFoldersRefusesWhenTheVolumeDisappearsAfterRegister() throws {
+        let tmp = TempDir()
+        let vault = tmp.path + "/XCodeVault"
+        try FileManager.default.createDirectory(atPath: vault, withIntermediateDirectories: true)
+        XCTAssertThrowsError(
+            try VaultLayout.createFolders(
+                vaultDirectory: vault, mountPoint: tmp.path, expectedVolumeUUID: "U-gone",
+                isMountPoint: { _ in false }, volumeUUID: { _ in "U-gone" })
+        ) {
+            XCTAssertTrue("\($0)".contains("no longer a mount point"), "\($0)")
+            XCTAssertTrue("\($0)".contains("Nothing more was written"), "\($0)")
+        }
+        for name in ["DerivedData", "Archives", "Runtimes"] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: vault + "/" + name), "\(name) must not be created after the volume is gone")
+        }
+    }
+
     // MARK: - Fix round 1
 
     /// C1: PABLO's exact shape — case-sensitive APFS, registered as a vault, usable. The new case-insensitive volume is
@@ -690,7 +709,7 @@ final class R6DriveTests: XCTestCase {
         func create(_ folder: String, in d: String = dir, check: VaultVolumeCheck? = nil, uuid: String? = nil) throws {
             try VaultLayout.createStandardFolder(
                 folder, vaultDirectory: d, vault: vault, check: { _ in check ?? Self.verified(vault, at: tmp.path) },
-                volumeUUID: { _ in uuid ?? vault.volumeUUID })
+                volumeUUID: { _ in uuid ?? vault.volumeUUID }, isMountPoint: { _ in true })
         }
         try create(dir + "/DerivedData")
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir + "/DerivedData"), "the normal case creates the folder")
@@ -707,22 +726,23 @@ final class R6DriveTests: XCTestCase {
         XCTAssertThrowsError(
             try VaultLayout.createStandardFolder(
                 dir + "/Archives", vaultDirectory: dir, vault: vault, check: { _ in Self.verified(vault, at: tmp.path) },
-                volumeUUID: { _ in "BBBBBBBB-0000-4000-8000-000000000002" })
+                volumeUUID: { _ in "BBBBBBBB-0000-4000-8000-000000000002" }, isMountPoint: { _ in true })
         ) { XCTAssertTrue("\($0)".contains("not the drive mounted here")) }
         XCTAssertThrowsError(
             try VaultLayout.createStandardFolder(
-                dir + "/Archives", vaultDirectory: dir, vault: vault, check: { _ in Self.verified(vault, at: tmp.path) }, volumeUUID: { _ in nil }),
+                dir + "/Archives", vaultDirectory: dir, vault: vault, check: { _ in Self.verified(vault, at: tmp.path) }, volumeUUID: { _ in nil },
+                isMountPoint: { _ in true }),
             "an unreadable volume UUID refuses")
-        for state in [VaultVolumeState.foreign, .absent, .ambiguous, .sentinelMissing] {
+        for state in [VaultVolumeState.foreign, .absent, .ambiguous, .sentinelMissing, .unreadable] {
             XCTAssertThrowsError(
                 try VaultLayout.createStandardFolder(
                     dir + "/Archives", vaultDirectory: dir, vault: vault, check: { _ in Self.verified(vault, at: tmp.path, state) },
-                    volumeUUID: { _ in vault.volumeUUID }), "\(state)")
+                    volumeUUID: { _ in vault.volumeUUID }, isMountPoint: { _ in true }), "\(state)")
         }
         XCTAssertThrowsError(
             try VaultLayout.createStandardFolder(
                 dir + "/Archives", vaultDirectory: dir, vault: vault, check: { _ in Self.verified(vault, at: "/Volumes/Elsewhere", .movedMountPoint) },
-                volumeUUID: { _ in vault.volumeUUID }), "verified at another mount point")
+                volumeUUID: { _ in vault.volumeUUID }, isMountPoint: { _ in true }), "verified at another mount point")
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/Archives"), "nothing was created")
     }
 
@@ -735,7 +755,7 @@ final class R6DriveTests: XCTestCase {
         XCTAssertThrowsError(
             try VaultLayout.createStandardFolder(
                 dir + "/Runtimes", vaultDirectory: dir, vault: vault, check: { _ in Self.verified(vault, at: tmp.path) },
-                volumeUUID: { _ in vault.volumeUUID })
+                volumeUUID: { _ in vault.volumeUUID }, isMountPoint: { _ in true })
         ) { XCTAssertTrue("\($0)".contains("symbolic link")) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: outside.path + "/Runtimes"))
     }

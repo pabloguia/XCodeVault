@@ -93,15 +93,19 @@ public struct Doctor: Sendable {
     /// are still mutable and are tracked as issue #31 — `verifier` in particular is a larger lever
     /// than either of these two.
     public let volumeUUIDAt: @Sendable (String) -> String?
+    /// `/Volumes` in production. Tests point this at a temp directory so a hung listing can be staged.
+    public let volumesDirectory: String
     public init(
         home: String = NSHomeDirectory(), runner: CommandRunning = ProcessCommandRunner(),
         dyldCacheRoot: String = "/Library/Developer/CoreSimulator/Caches/dyld", journal: Journal? = nil,
-        volumeUUIDAt: @escaping @Sendable (String) -> String? = { MountStatus.volumeUUID(at: $0) }
+        volumeUUIDAt: @escaping @Sendable (String) -> String? = { MountStatus.volumeUUID(at: $0) },
+        volumesDirectory: String = "/Volumes"
     ) {
         self.home = home
         self.runner = runner
         self.dyldCacheRoot = dyldCacheRoot
         self.volumeUUIDAt = volumeUUIDAt
+        self.volumesDirectory = volumesDirectory
         // Derived from `home`, not from `Journal.defaultURL`. The default reads `NSHomeDirectory()`
         // directly, so a test that injected `home` still got this machine's real journal — the
         // injection looked complete and was not, which is how a test can pass against production data.
@@ -165,9 +169,47 @@ public struct Doctor: Sendable {
         var out: [Finding] = []
         for t in CatalogRules.neverSymlink {
             let p = t.expandingTilde(home: home)
-            var st = stat()
-            guard lstat(p, &st) == 0, (st.st_mode & S_IFMT) == S_IFLNK else { continue }
-            let target = (try? FileManager.default.destinationOfSymbolicLink(atPath: p)) ?? "?"
+            let mode: mode_t?
+            if Scanner.ioNeedsBound(p) || Scanner.ioNeedsBound(home + "/Library/Developer") {
+                switch BoundedIO.lstatMode(atPath: p, timeout: BoundedIO.externalTimeout) {
+                case .timedOut:
+                    out.append(
+                        Finding(
+                            id: "forbidden-symlink-unreadable:\(t)", severity: .error,
+                            title: "Could not check whether \(t) is a symlink",
+                            detail: "\(p) did not answer. Whether this forbidden redirect is in place is unknown, not absent.",
+                            path: p, remediation: "Reconnect the volume or wait until it answers, then re-run doctor.",
+                            evidence: "NON_GOALS_AND_SAFETY.md rule 6"))
+                    continue
+                case .value(let found):
+                    mode = found
+                }
+            } else {
+                var st = stat()
+                mode = lstat(p, &st) == 0 ? st.st_mode : nil
+            }
+            guard let mode, (mode & S_IFMT) == S_IFLNK else { continue }
+            let target: String
+            if Scanner.ioNeedsBound(p) || Scanner.ioNeedsBound(home + "/Library/Developer") {
+                switch BoundedIO.probe(
+                    path: p, timeout: BoundedIO.externalTimeout,
+                    { (try? FileManager.default.destinationOfSymbolicLink(atPath: p)) ?? "?" })
+                {
+                case .timedOut:
+                    out.append(
+                        Finding(
+                            id: "forbidden-symlink-unreadable:\(t)", severity: .error,
+                            title: "Could not check whether \(t) is a symlink",
+                            detail: "\(p) did not answer. Whether this forbidden redirect is in place is unknown, not absent.",
+                            path: p, remediation: "Reconnect the volume or wait until it answers, then re-run doctor.",
+                            evidence: "NON_GOALS_AND_SAFETY.md rule 6"))
+                    continue
+                case .value(let found):
+                    target = found
+                }
+            } else {
+                target = (try? FileManager.default.destinationOfSymbolicLink(atPath: p)) ?? "?"
+            }
             let why: String
             switch t {
             case "~/Library/Developer": why = "Breaks Xcode 15+ physical-device DDI discovery (FB12363725)."
@@ -197,6 +239,25 @@ public struct Doctor: Sendable {
     }
 
     func checkBrokenSymlinks() -> [Finding] {
+        let root = home + "/Library/Developer"
+        if Scanner.ioNeedsBound(root) {
+            switch BoundedIO.probe(path: root, timeout: BoundedIO.externalTimeout, { self.checkBrokenSymlinksUnbound() }) {
+            case .timedOut:
+                return [
+                    Finding(
+                        id: "broken-symlink-unscannable", severity: .error, title: "Could not scan ~/Library/Developer for broken symlinks",
+                        detail: "\(root) did not answer. This rule reports nothing about that tree — treat it as unknown, not as clean.",
+                        path: root, remediation: "Reconnect the volume or wait until it answers, then re-run doctor.",
+                        evidence: "NON_GOALS_AND_SAFETY.md rule 6")
+                ]
+            case .value(let findings):
+                return findings
+            }
+        }
+        return checkBrokenSymlinksUnbound()
+    }
+
+    private func checkBrokenSymlinksUnbound() -> [Finding] {
         var out: [Finding] = []
         let root = home + "/Library/Developer"
         guard let e = FileManager.default.enumerator(atPath: root) else { return out }
@@ -209,7 +270,24 @@ public struct Doctor: Sendable {
             guard lstat(p, &st) == 0, (st.st_mode & S_IFMT) == S_IFLNK else { continue }
             let target = (try? FileManager.default.destinationOfSymbolicLink(atPath: p)) ?? "?"
             let resolved = target.hasPrefix("/") ? target : (p as NSString).deletingLastPathComponent + "/" + target
-            if !FileManager.default.fileExists(atPath: resolved) {
+            let targetExists: Bool
+            if Scanner.ioNeedsBound(resolved) {
+                switch BoundedIO.fileExists(atPath: resolved, timeout: BoundedIO.externalTimeout) {
+                case .timedOut:
+                    out.append(
+                        Finding(
+                            id: "broken-symlink-unreadable:\(rel)", severity: .error, title: "Symlink target did not answer",
+                            detail: "\(p) → \(target). Whether the target exists is unknown, not missing.",
+                            path: p, remediation: "Reconnect the volume or wait until it answers, then re-run doctor.",
+                            evidence: "NON_GOALS_AND_SAFETY.md rule 6"))
+                    continue
+                case .value(let found):
+                    targetExists = found.exists
+                }
+            } else {
+                targetExists = FileManager.default.fileExists(atPath: resolved)
+            }
+            if !targetExists {
                 out.append(
                     Finding(
                         id: "broken-symlink:\(rel)", severity: .error, title: "Broken symlink under ~/Library/Developer",
@@ -271,8 +349,13 @@ public struct Doctor: Sendable {
     ///   caught. Deliberate asymmetry: descending the home directory would walk every project.
     func checkShadowCoreSimulatorRoots(volumes: [Volume], forbiddenSymlinks: [Finding] = []) -> [Finding] {
         let fm = FileManager.default
-        func resolved(_ p: String) -> String { URL(fileURLWithPath: p).resolvingSymlinksInPath().path }
-        let resolvedCanonical = resolved(home + "/Library/Developer/CoreSimulator")
+        let resolved: @Sendable (String) -> String = { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+        let canonical = home + "/Library/Developer/CoreSimulator"
+        let resolvedCanonical: String
+        switch BoundedIO.probe(path: canonical, timeout: BoundedIO.externalTimeout, { resolved(canonical) }) {
+        case .timedOut: resolvedCanonical = canonical
+        case .value(let path): resolvedCanonical = path
+        }
         var roots: [(path: String, scope: String, display: String, depth: Int)] = [(home, "home", "your home directory", 1)]
         for v in volumes where v.isExternal || v.isDiskImage {
             guard let mp = v.mountPoint else { continue }
@@ -293,12 +376,99 @@ public struct Doctor: Sendable {
         }
 
         var out: [Finding] = []
+        enum DirList { case names([String]), unreadable, timedOut }
         for root in roots {
             // Relative paths of everything to consider, at the depth this root allows.
             // A root we cannot enumerate is reported rather than skipped: silence is precisely
             // the failure mode this rule exists to prevent, and a volume that vanished between
             // the scan and now is a disconnect event, not a clean bill of health.
-            guard let topLevel = try? fm.contentsOfDirectory(atPath: root.path) else {
+            //
+            // External volumes and disk images are listed with a deadline: `open` of a wedged USB
+            // mount does not return (measured 2026-12-20 on this Mac's `XCodeVault` volume), and
+            // `report`/`doctor` must not wait with it. Home stays unbounded: it is the boot volume.
+            let bound = root.scope != "home"
+            var wedged = false
+            func listing(_ path: String) -> DirList {
+                if wedged { return .timedOut }
+                if bound {
+                    switch BoundedIO.contentsOfDirectory(atPath: path, timeout: BoundedIO.externalTimeout, fileManager: fm) {
+                    case .timedOut:
+                        // One wedged `open` must not cost the timeout again for every child of this volume.
+                        wedged = true
+                        return .timedOut
+                    case .value(nil):
+                        return .unreadable
+                    case .value(let names?):
+                        return .names(names)
+                    }
+                }
+                if let names = try? fm.contentsOfDirectory(atPath: path) { return .names(names) }
+                return .unreadable
+            }
+            func isDirectory(_ path: String) -> Bool? {
+                if wedged { return nil }
+                if bound {
+                    switch BoundedIO.fileExists(atPath: path, timeout: BoundedIO.externalTimeout, fileManager: fm) {
+                    case .timedOut:
+                        wedged = true
+                        return nil
+                    case .value(let found):
+                        return found.exists && found.isDirectory
+                    }
+                }
+                var isDir: ObjCBool = false
+                return fm.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+            }
+            func resolvedBound(_ p: String) -> String? {
+                if !bound { return resolved(p) }
+                if wedged { return nil }
+                switch BoundedIO.run(timeout: BoundedIO.externalTimeout, { resolved(p) }) {
+                case .timedOut:
+                    wedged = true
+                    return nil
+                case .value(let path):
+                    return path
+                }
+            }
+            func lstatMode(_ path: String) -> mode_t?? {
+                // `.some(nil)` = lstat failed; `nil` = timeout; `.some(mode)` = answered.
+                if wedged { return nil }
+                if bound {
+                    switch BoundedIO.lstatMode(atPath: path, timeout: BoundedIO.externalTimeout) {
+                    case .timedOut:
+                        wedged = true
+                        return nil
+                    case .value(let mode):
+                        return .some(mode)
+                    }
+                }
+                var st = stat()
+                guard lstat(path, &st) == 0 else { return .some(nil) }
+                return .some(st.st_mode)
+            }
+            var reportedTimeout = false
+            func volumeTimedOut() {
+                guard !reportedTimeout else { return }
+                reportedTimeout = true
+                out.append(
+                    Finding(
+                        id: "shadow-coresimulator-unscannable:\(root.scope)", severity: .error,
+                        title: "Could not scan \(root.display) for stray CoreSimulator device sets",
+                        detail:
+                            "\(root.path) did not answer. This rule reports nothing about that location — treat it as unknown, not as clean. "
+                            + "Remaining paths on that volume were not checked.",
+                        path: root.path,
+                        remediation:
+                            "Re-run `xcodevaultctl doctor` with the volume mounted and answering. If it stays wedged, inspect it manually before assuming "
+                            + "no shadow data is there.",
+                        evidence: "docs/architecture/COMPATIBILITY_MATRIX.md (E9, 2026-09-08); NON_GOALS_AND_SAFETY.md rule 6"))
+            }
+            let topLevel: [String]
+            switch listing(root.path) {
+            case .timedOut:
+                volumeTimedOut()
+                continue
+            case .unreadable:
                 out.append(
                     Finding(
                         id: "shadow-coresimulator-unscannable:\(root.scope)", severity: .warning,
@@ -313,6 +483,8 @@ public struct Doctor: Sendable {
                             + "no shadow data is there.",
                         evidence: "docs/architecture/COMPATIBILITY_MATRIX.md (E9, 2026-09-08); NON_GOALS_AND_SAFETY.md rule 6"))
                 continue
+            case .names(let names):
+                topLevel = names
             }
             var relatives = topLevel.sorted()
             if root.depth >= 2 {
@@ -326,13 +498,25 @@ public struct Doctor: Sendable {
                 // still found. A deny-list of known stores was rejected: that set is not closed,
                 // so every macOS release would be a latent noise regression discovered on a
                 // user's machine.
+                //
+                // A timeout is not a permission skip: a hidden directory that does not answer
+                // means the volume is wedged, and the rest of that volume is unknown.
+                var stopped = false
                 for parent in relatives {
-                    var isDir: ObjCBool = false
-                    guard fm.fileExists(atPath: root.path + "/" + parent, isDirectory: &isDir), isDir.boolValue else { continue }
+                    guard let directory = isDirectory(root.path + "/" + parent) else {
+                        volumeTimedOut()
+                        stopped = true
+                        break
+                    }
+                    guard directory else { continue }
                     // Same principle as the root guard above: an unreadable intermediate directory
                     // would otherwise swallow a whole device set one level below it and report
                     // nothing at all, which is the silence this rule exists to prevent.
-                    guard let children = try? fm.contentsOfDirectory(atPath: root.path + "/" + parent) else {
+                    switch listing(root.path + "/" + parent) {
+                    case .timedOut:
+                        volumeTimedOut()
+                        stopped = true
+                    case .unreadable:
                         // An unreadable *hidden* directory is almost certainly a macOS metadata
                         // store this process was never meant to read. Reporting it teaches the
                         // user to ignore this rule's findings, which is worse than the coverage
@@ -349,36 +533,70 @@ public struct Doctor: Sendable {
                                 remediation:
                                     "Inspect it as a user who can read it before assuming no shadow data is there, then re-run `xcodevaultctl doctor`.",
                                 evidence: "docs/architecture/COMPATIBILITY_MATRIX.md (E9, 2026-09-08); NON_GOALS_AND_SAFETY.md rule 6"))
-                        continue
+                    case .names(let children):
+                        relatives.append(contentsOf: children.sorted().map { parent + "/" + $0 })
                     }
-                    relatives.append(contentsOf: children.sorted().map { parent + "/" + $0 })
+                    if stopped { break }
                 }
+                if stopped { continue }
             }
+            var candidateTimedOut = false
             for name in relatives where (name as NSString).lastPathComponent.lowercased().contains("coresimulator") {
                 let candidate = root.path + "/" + name
                 // Compare *resolved* paths, not strings: a volume or an aliased parent in the
                 // chain (e.g. a root containing `dev -> ~/Library/Developer`) otherwise makes the
                 // real device set report itself as its own shadow, which would tell the user
                 // their live data is a duplicate.
-                guard resolved(candidate) != resolvedCanonical else { continue }
+                guard let resolvedCandidate = resolvedBound(candidate) else {
+                    volumeTimedOut()
+                    candidateTimedOut = true
+                    break
+                }
+                guard resolvedCandidate != resolvedCanonical else { continue }
                 // Only real directories. A symlink at this name is a different problem and is
                 // already covered by checkForbiddenSymlinks / checkBrokenSymlinks.
-                var st = stat()
-                guard lstat(candidate, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { continue }
+                guard let candidateMode = lstatMode(candidate) else {
+                    volumeTimedOut()
+                    candidateTimedOut = true
+                    break
+                }
+                guard let candidateMode, (candidateMode & S_IFMT) == S_IFDIR else { continue }
                 // The `Devices` subdirectory is what makes this CoreSimulator-shaped rather than
                 // an unrelated folder that happens to be named after it. `lstat`, not
                 // `fileExists`: the latter follows symlinks, and a symlinked `Devices` pointing at
                 // an empty directory would otherwise be classified as removable residue — while
                 // the `rmdir` that advice names returns ENOTDIR on a symlink.
-                var dst = stat()
-                guard lstat(candidate + "/Devices", &dst) == 0, (dst.st_mode & S_IFMT) == S_IFDIR else { continue }
+                guard let devicesMode = lstatMode(candidate + "/Devices") else {
+                    volumeTimedOut()
+                    candidateTimedOut = true
+                    break
+                }
+                guard let devicesMode, (devicesMode & S_IFMT) == S_IFDIR else { continue }
 
                 // A failed listing must NEVER be read as "empty". `try?` here would turn an
                 // EPERM/EACCES on a root-owned set (external volume with owners enabled, or a
                 // TCC-protected path) into an empty array, i.e. report real shadow data as
                 // harmless residue and offer to delete it. Keep the distinction.
-                let deviceEntries = try? fm.contentsOfDirectory(atPath: candidate + "/Devices")
-                let rootEntries = try? fm.contentsOfDirectory(atPath: candidate)
+                let deviceList = listing(candidate + "/Devices")
+                let rootList = listing(candidate)
+                if case .timedOut = deviceList {
+                    volumeTimedOut()
+                    candidateTimedOut = true
+                    break
+                }
+                if case .timedOut = rootList {
+                    volumeTimedOut()
+                    candidateTimedOut = true
+                    break
+                }
+                let deviceEntries: [String]? = {
+                    if case .names(let names) = deviceList { return names }
+                    return nil
+                }()
+                let rootEntries: [String]? = {
+                    if case .names(let names) = rootList { return names }
+                    return nil
+                }()
                 // Device directories are UUID-named (36 chars, hyphenated). Dotfiles are skipped
                 // so a stray .DS_Store never reads as "this holds devices".
                 let udids = (deviceEntries ?? []).filter { $0.count == 36 && $0.contains("-") && !$0.hasPrefix(".") }
@@ -489,6 +707,7 @@ public struct Doctor: Sendable {
                         detail: detail, path: candidate, remediation: remediation,
                         evidence: "docs/architecture/COMPATIBILITY_MATRIX.md (E9, 2026-09-08); NON_GOALS_AND_SAFETY.md rule 6"))
             }
+            if candidateTimedOut { continue }
         }
         return out
     }
@@ -501,9 +720,35 @@ public struct Doctor: Sendable {
             // `lstat`, not `fileExists`: the latter follows symlinks, so a symlinked
             // `mac-ssd-rescue` would report some *other* tree's contents under this path, and the
             // empty branch would offer `sudo rmdir` on a symlink (ENOTDIR).
-            var cst = stat()
-            if lstat(candidate, &cst) == 0, (cst.st_mode & S_IFMT) == S_IFLNK {
-                let target = (try? FileManager.default.destinationOfSymbolicLink(atPath: candidate)) ?? "?"
+            let candidateMode: mode_t?
+            switch BoundedIO.lstatMode(atPath: candidate, timeout: BoundedIO.externalTimeout) {
+            case .timedOut:
+                out.append(
+                    Finding(
+                        id: "prior-tool:mac-ssd-rescue:\(v.id)", severity: .warning,
+                        title: "Could not check \(v.volumeName) for mac-ssd-rescue leftovers",
+                        detail: "\(candidate) did not answer, so whether prior-tool data is there is unknown — treat it as unknown, not as absent.",
+                        path: candidate, remediation: "Re-run `xcodevaultctl doctor` when the volume answers. Inspect it manually if it stays wedged.",
+                        evidence: "docs/process/PRIOR_ART.md"))
+                continue
+            case .value(let mode):
+                candidateMode = mode
+            }
+            if let candidateMode, (candidateMode & S_IFMT) == S_IFLNK {
+                let target: String
+                switch BoundedIO.run(timeout: BoundedIO.externalTimeout, { (try? FileManager.default.destinationOfSymbolicLink(atPath: candidate)) ?? "?" }) {
+                case .timedOut:
+                    out.append(
+                        Finding(
+                            id: "prior-tool:mac-ssd-rescue:\(v.id)", severity: .warning,
+                            title: "Could not check \(v.volumeName) for mac-ssd-rescue leftovers",
+                            detail: "\(candidate) did not answer, so whether prior-tool data is there is unknown — treat it as unknown, not as absent.",
+                            path: candidate, remediation: "Re-run `xcodevaultctl doctor` when the volume answers. Inspect it manually if it stays wedged.",
+                            evidence: "docs/process/PRIOR_ART.md"))
+                    continue
+                case .value(let found):
+                    target = found
+                }
                 out.append(
                     Finding(
                         id: "prior-tool:mac-ssd-rescue:\(v.id)", severity: .warning,
@@ -514,13 +759,26 @@ public struct Doctor: Sendable {
                         path: candidate,
                         remediation: "Inspect the link and its target yourself. Removing the link does not remove the data it points at.",
                         evidence: "docs/process/PRIOR_ART.md"))
-            } else if lstat(candidate, &cst) == 0, (cst.st_mode & S_IFMT) == S_IFDIR {
+            } else if let candidateMode, (candidateMode & S_IFMT) == S_IFDIR {
                 // `try?` collapsed into `[]` used to render "contains: ." for an emptied directory
                 // and still told the user to compare before deleting — advice about nothing. Found
                 // in real use, after the tool's data had been removed but the directory could not
                 // be (the volume root is root-owned, so unlinking an entry from it needs sudo).
                 // Same defect class as the shadow-root rule's: keep unreadable and empty distinct.
-                let listing = try? FileManager.default.contentsOfDirectory(atPath: candidate)
+                let listing: [String]?
+                switch BoundedIO.contentsOfDirectory(atPath: candidate, timeout: BoundedIO.externalTimeout) {
+                case .timedOut:
+                    out.append(
+                        Finding(
+                            id: "prior-tool:mac-ssd-rescue:\(v.id)", severity: .warning,
+                            title: "Could not check \(v.volumeName) for mac-ssd-rescue leftovers",
+                            detail: "\(candidate) did not answer, so its contents are unknown — treat it as unknown, not as empty.",
+                            path: candidate, remediation: "Re-run `xcodevaultctl doctor` when the volume answers. Inspect it manually if it stays wedged.",
+                            evidence: "docs/process/PRIOR_ART.md"))
+                    continue
+                case .value(let names):
+                    listing = names
+                }
                 // Emptiness is decided on the RAW listing. Filtering dotfiles first is the same
                 // mistake this rewrite was meant to fix, one line lower: `rm -rf dir/*` in a shell
                 // without `dotglob` — exactly how this directory got emptied in practice — leaves
@@ -537,8 +795,19 @@ public struct Doctor: Sendable {
                 // chained symlinks, doubled slashes, case, and containment in both directions. The
                 // link set is `CatalogRules.neverSymlink` rather than literals, so it stays in step
                 // with the shadow-root rule.
-                let stillTargeted = CatalogRules.neverSymlink.contains {
-                    PathSafety.symlinkRedirectsBetween($0.expandingTilde(home: home), candidate)
+                let stillTargeted: Bool
+                switch BoundedIO.probe(
+                    path: candidate, timeout: BoundedIO.externalTimeout,
+                    {
+                        CatalogRules.neverSymlink.contains {
+                            PathSafety.symlinkRedirectsBetween($0.expandingTilde(home: home), candidate)
+                        }
+                    })
+                {
+                case .timedOut:
+                    stillTargeted = true
+                case .value(let targeted):
+                    stillTargeted = targeted
                 }
                 let detail: String
                 let remediation: String
@@ -619,15 +888,44 @@ public struct Doctor: Sendable {
             // sizes are measured here, for these paths only, so the rule does not depend on a
             // caller's choice it cannot see: `doctor` stays cheap everywhere else, and a report that
             // did measure is reused rather than walked twice.
+            var measureTimedOut = false
             let sized: [(udid: String, bytes: UInt64)] = mine.map { item in
-                let bytes = item.allocatedBytes > 0 ? item.allocatedBytes : (DiskUsage.measure(item.path)?.allocatedBytes ?? 0)
+                let bytes: UInt64
+                if item.allocatedBytes > 0 {
+                    bytes = item.allocatedBytes
+                } else if Scanner.ioNeedsBound(item.path) {
+                    switch BoundedIO.probe(path: item.path, timeout: BoundedIO.externalTimeout, { DiskUsage.measure(item.path)?.allocatedBytes ?? 0 }) {
+                    case .timedOut:
+                        measureTimedOut = true
+                        bytes = 0
+                    case .value(let measured): bytes = measured
+                    }
+                } else {
+                    bytes = DiskUsage.measure(item.path)?.allocatedBytes ?? 0
+                }
                 return (Doctor.deviceUDID(fromItemPath: item.path) ?? item.path, bytes)
             }
             // One line per device, not per subpath: a category that occupies two directories inside
             // the same device (the log store) is still one idea and one number to the reader.
             let perDeviceTotals = Dictionary(sized.map { ($0.udid, $0.bytes) }, uniquingKeysWith: +)
             let total = perDeviceTotals.values.reduce(0, +)
+            if measureTimedOut && total == 0 {
+                return Finding(
+                    id: "perDeviceRegenerable.\(category.id).unreadable", severity: .warning,
+                    title: "Could not measure \(category.name.lowercased()) on an external volume",
+                    detail: "A device path did not answer, so the size of this regenerable data is unknown, not zero.",
+                    path: nil, remediation: "Reconnect the volume or wait until it answers, then re-run doctor.",
+                    evidence: "NON_GOALS_AND_SAFETY.md rule 6")
+            }
             guard total > 0 else { return nil }
+            if measureTimedOut {
+                return Finding(
+                    id: "perDeviceRegenerable.\(category.id).unreadable", severity: .warning,
+                    title: "Could not finish measuring \(category.name.lowercased())",
+                    detail: "At least \(ByteCount.english(total)) was measured, and a device path did not answer, so the total is a lower bound, not the size.",
+                    path: nil, remediation: "Reconnect the volume or wait until it answers, then re-run doctor.",
+                    evidence: "NON_GOALS_AND_SAFETY.md rule 6", bytes: total)
+            }
             // Largest first: which device holds the bytes is the actionable part, since a device the
             // user no longer wants can be deleted outright with the official command.
             // Ties by UDID, so the order does not depend on the dictionary's.
@@ -661,7 +959,23 @@ public struct Doctor: Sendable {
         guard let r = try? runner.run(Tools.defaults, ["read", "com.apple.dt.Xcode", "IDECustomDerivedDataLocation"]), r.succeeded else { return [] }
         let loc = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !loc.isEmpty else { return [] }
-        let fs = MountStatus.filesystem(containing: loc.expandingTilde(home: home))
+        let expanded = loc.expandingTilde(home: home)
+        let fs: MountStatus.FilesystemInfo?
+        if Scanner.ioNeedsBound(expanded) || loc.hasPrefix("/Volumes/") {
+            switch BoundedIO.probe(path: expanded, timeout: BoundedIO.externalTimeout, { MountStatus.filesystem(containing: expanded) }) {
+            case .timedOut:
+                return [
+                    Finding(
+                        id: "deriveddata-location-unreadable", severity: .warning,
+                        title: "DerivedData location did not answer: \(loc)",
+                        detail: "\(expanded) is on an external volume that did not answer. Whether DerivedData is on an external volume is unknown.",
+                        path: loc, remediation: "Reconnect the volume or wait until it answers, then re-run doctor.", evidence: "H3 / F4")
+                ]
+            case .value(let found): fs = found
+            }
+        } else {
+            fs = MountStatus.filesystem(containing: expanded)
+        }
         let vol = volumes.first { $0.mountPoint == fs?.mountPoint }
         if let vol, vol.isExternal || vol.isDiskImage || loc.hasPrefix("/Volumes/") {
             return [

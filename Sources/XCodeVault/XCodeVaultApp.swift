@@ -276,7 +276,8 @@ final class AppModel {
             // the Run sheet is running is in progress, not interrupted.
             let running = runningJournalIDs
             self.historyRows = Array(JournalTimeline.rows(journal, running: running).prefix(Self.historyLimit))
-            self.interruptedMigrations = Self.interruptedBanner(journal, running: running)
+            // Leftover `lstat`s can sit on a vault path. Bound them off this actor so a wedged USB cannot freeze the window.
+            self.interruptedMigrations = await Self.offThePool { Self.interruptedBanner(journal, running: running) }
             // A kind the new rows no longer have cannot stay hidden: the menu would not offer it (R4 review M8).
             self.historyHiddenKinds.formIntersection(JournalTimeline.kinds(in: self.historyRows))
             // The bucket views first: the Delete view's access row reads their list.

@@ -64,8 +64,32 @@ extension MigrationEngine {
             return .declined(
                 "Migration \(operationID) names \(c.name), which has no coldStorage strategy, so no migration of it can be legitimate. Nothing is removed.")
         }
-        let vaultDir = planned.detail["vault"].flatMap { $0.isEmpty ? nil : $0 }.flatMap { try? verifier.resolveUsable($0).1 }
-        let onVault = vaultDir.map { PathSafety.isContained(destination, in: $0) } ?? false
+        var vaultUnreadable = false
+        let vaultDir: String? = planned.detail["vault"].flatMap { ref -> String? in
+            guard !ref.isEmpty else { return nil }
+            do { return try verifier.resolveUsable(ref).1 } catch {
+                if "\(error)".localizedCaseInsensitiveContains("unreadable") || "\(error)".localizedCaseInsensitiveContains("did not answer") {
+                    vaultUnreadable = true
+                }
+                return nil
+            }
+        }
+        let onVault: Bool
+        if let vaultDir {
+            if Scanner.ioNeedsBound(destination) || Scanner.ioNeedsBound(vaultDir) {
+                switch BoundedIO.probe(path: destination, timeout: BoundedIO.externalTimeout, { PathSafety.isContained(destination, in: vaultDir) }) {
+                case .timedOut:
+                    return .unreachable(
+                        "\(destination) did not answer, so whether a partial copy remains on the vault cannot be determined")
+                case .value(let contained):
+                    onVault = contained
+                }
+            } else {
+                onVault = PathSafety.isContained(destination, in: vaultDir)
+            }
+        } else {
+            onVault = false
+        }
         // Same correction as `preflightSource`, and it matters more here: this decides whether a
         // destination counts as "back at its own home", and for a per-device category the old
         // prefix test said yes for anything anywhere in the device set.
@@ -127,7 +151,7 @@ extension MigrationEngine {
         // `abort`, inside the `do` block whose `catch` writes `ABORT_FAILED`. The entry still
         // closes; the mount point is still never removed. Issue #25 says as much in its own
         // words: reaching `.cleanable` here "is survivable rather than a wedge".
-        switch MountStatus.mountAnswer(destination) {
+        switch Scanner.mountAnswerIfAnswered(destination) {
         case .isMountPoint:
             return .declined("\(destination) is a mount point; refusing.")
         case .undetermined, .isNotMountPoint: break
@@ -142,6 +166,10 @@ extension MigrationEngine {
                 return .declined("Source \(source) is gone; not removing \(destination) — it may be the only copy.")
             }
             guard let vaultDir else {
+                if vaultUnreadable {
+                    return .unreachable(
+                        "the vault volume for migration \(operationID) did not answer, so whether a partial copy remains on it cannot be determined")
+                }
                 return .unreachable(
                     "the vault volume for migration \(operationID) is not present, so whether a partial copy remains on it cannot be determined")
             }
@@ -172,6 +200,11 @@ extension MigrationEngine {
                 return .cleanable(planned: planned)
             }
             guard vaultDir != nil else {
+                if vaultUnreadable {
+                    return .unreachable(
+                        "migration \(operationID) predates the journal's `direction` field and its vault volume did not answer, so \(destination) cannot be confirmed to be a copy this tool made"
+                    )
+                }
                 return .unreachable(
                     "migration \(operationID) predates the journal's `direction` field and its vault volume is not present, so \(destination) cannot be confirmed to be a copy this tool made"
                 )

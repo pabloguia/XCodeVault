@@ -142,7 +142,7 @@ public enum VaultStatus: Sendable, Equatable {
     case noVault
     /// Every registered vault is absent: unplugged.
     case offline
-    /// Not absent, not usable (foreign, ambiguous, sentinel missing): connecting it again will not help; `doctor` says why.
+    /// Not absent, not usable (foreign, ambiguous, sentinel missing, unreadable): connecting it again will not help; `doctor` says why.
     case needsAttention(volumeName: String)
     case ready(volumeName: String)
 

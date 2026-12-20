@@ -135,6 +135,12 @@ final class PlanBuilderTests: XCTestCase {
         }
     }
 
+    func testAVaultThatDidNotAnswerIsNotCalledReplaced() {
+        let p = Self.plan(vaults: [R6DriveTests.vaultCheck(state: .unreadable, mount: "/Volumes/Vault")])
+        XCTAssertEqual(p.step(.chooseDrive)?.state, .blocked(.vaultUnreadable("Vault")))
+        XCTAssertEqual(p.step(.chooseDrive)?.action, .showDrives)
+    }
+
     func testDrivesThatCannotHoldAVaultSaySo() throws {
         var s = try R6DriveTests.snapshot()
         s.disks = s.disks.filter { $0.id == "disk7" }  // the Time Machine disk

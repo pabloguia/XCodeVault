@@ -61,12 +61,32 @@ extension VaultFolderName {
         case unreadable
     }
 
-    public static func occupancy(of dir: String, volumeUUID: String, host: String?, fileManager: FileManager = .default) -> Occupancy {
+    public static func occupancy(
+        of dir: String, volumeUUID: String, host: String?, fileManager: FileManager = .default, timeout: TimeInterval = 8
+    ) -> Occupancy {
+        // A wedged volume's `open` of the sentinel froze the suite on 2026-12-20; a timeout is unreadable, which the
+        // review already refuses. The whole probe shares one deadline: a nested sentinel wait would not.
+        // Default 8s matches `BoundedIO.externalTimeout`; a public default cannot name that internal constant.
+        nonisolated(unsafe) let fm = fileManager
+        switch BoundedIO.run(
+            timeout: timeout,
+            { occupancyUnbound(of: dir, volumeUUID: volumeUUID, host: host, fileManager: fm) })
+        {
+        case .timedOut: return .unreadable
+        case .value(let occupancy): return occupancy
+        }
+    }
+
+    private static func occupancyUnbound(of dir: String, volumeUUID: String, host: String?, fileManager: FileManager) -> Occupancy {
         var st = stat()
         guard lstat(dir, &st) == 0 else { return errno == ENOENT ? .absent : .unreadable }
         guard (st.st_mode & S_IFMT) == S_IFDIR else { return .hasFiles }
         if fileManager.fileExists(atPath: dir + "/" + VaultVolume.sentinelName) {
-            guard let s = VaultVerifier.readSentinel(at: dir), s.volumeUUID.caseInsensitiveCompare(volumeUUID) == .orderedSame else { return .anotherVault }
+            // Occupancy is already inside BoundedIO.run. A nested sentinel wait would share no deadline, and a timeout
+            // collapsed to nil would read as another Mac's vault.
+            guard let s = VaultVerifier.readSentinelUnbound(at: dir), s.volumeUUID.caseInsensitiveCompare(volumeUUID) == .orderedSame else {
+                return .anotherVault
+            }
             if let other = s.hostFingerprint, other != host { return .anotherVault }
             return .vault
         }

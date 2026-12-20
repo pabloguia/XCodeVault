@@ -891,7 +891,9 @@ final class ReviewFixLocationsTests: XCTestCase {
     /// it is no longer the only thing standing behind the guard, so its `XCTSkip` costs nothing.
     func testRefusesPlainDirectoryUnderVolumes() throws {
         if let names = try? FileManager.default.contentsOfDirectory(atPath: "/Volumes"),
-            let plain = names.first(where: { !MountStatus.isMountPoint("/Volumes/" + $0) && !$0.hasPrefix(".") })
+            let plain = names.first(where: {
+                $0 != "XCodeVault" && $0 != "PABLO" && !MountStatus.isMountPoint("/Volumes/" + $0) && !$0.hasPrefix(".")
+            })
         {
             XCTAssertThrowsError(try XcodeLocations.preflightArchives(path: "/Volumes/" + plain, volumes: [], xcodeRunning: false))
         } else {

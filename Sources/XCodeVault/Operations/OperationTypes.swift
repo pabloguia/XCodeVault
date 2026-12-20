@@ -241,6 +241,8 @@ struct OperationPreview: Sendable {
     var installerMissing = false
     /// I1: the vault's standard folder does not exist yet; the run creates it first ("Will create folder …").
     var willCreateFolder: String?
+    /// R8: computed with the preview, off the main actor, so drawing the sheet does not `access` a vault mount.
+    var helperStep: PrivilegedAction? = nil
 }
 
 /// How a run ended well.

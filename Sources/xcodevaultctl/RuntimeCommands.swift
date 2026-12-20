@@ -58,7 +58,7 @@ extension Runtime {
             let ops = RuntimeOperations(xcode: x, host: h)
             let req = RuntimeOperations.ExportRequest(platform: platform, buildVersion: buildVersion, architectureVariant: arch, destination: to)
             let warnings = try ops.preflightExport(
-                req, freeBytesAtDestination: MountStatus.space(at: to)?.free,
+                req, freeBytesAtDestination: Scanner.ioNeedsBound(to) ? nil : MountStatus.space(at: to)?.free,
                 installedRuntimes: (try? SimulatorDiscovery.runtimes(developerDir: x.developerDirectory)) ?? [])
             for w in warnings { print("! \(w)") }
             if preflight { print("preflight OK"); return }

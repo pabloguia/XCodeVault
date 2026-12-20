@@ -51,6 +51,11 @@ final class HelperAuditAndVolumeTests: XCTestCase {
                 $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
             }
             examined += 1
+            // The operator's vault drives can stall `getattrlist`. This test is the all-zero UUID
+            // guard, not a hang probe of those volumes.
+            if mp == "/Volumes/XCodeVault" || mp.hasPrefix("/Volumes/XCodeVault/") || mp == "/Volumes/PABLO" || mp.hasPrefix("/Volumes/PABLO/") {
+                continue
+            }
             if let uuid = HelperService.volumeUUID(ofMountPoint: mp) {
                 XCTAssertNotEqual(
                     uuid, HelperService.nilVolumeUUID,

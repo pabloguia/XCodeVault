@@ -458,15 +458,32 @@ extension Doctor {
         /// one `installer(for:in:)` already applies, so a truncated copy cannot pose as a runtime.
         /// Integrity beyond that is left to `runtime import`: the cost of a corrupt-but-large image is
         /// a failed import, while the cost of calling a real installer missing is a deleted device.
-        func isUsableImage(_ path: String) -> Bool {
-            var st = stat()
+        func isUsableImage(_ path: String) -> Bool? {
+            // nil = the path did not answer. A timeout is not "no installer".
+            let st: (mode: mode_t, size: Int64)?
+            if Scanner.ioNeedsBound(path) {
+                switch BoundedIO.probe(
+                    path: path, timeout: BoundedIO.externalTimeout,
+                    { () -> (mode_t, Int64)? in
+                        var s = stat()
+                        guard lstat(path, &s) == 0 else { return nil }
+                        return (s.st_mode, s.st_size)
+                    })
+                {
+                case .timedOut: return nil
+                case .value(let found): st = found
+                }
+            } else {
+                var s = stat()
+                st = lstat(path, &s) == 0 ? (s.st_mode, s.st_size) : nil
+            }
             // The S_IFREG test is redundant *today* and mutation testing says so: under `lstat` a
             // directory and a symlink both report a small `st_size`, so the floor already rejects
             // them. It stays because it states the intent the floor only implies — if the floor is
             // ever lowered or made configurable, this becomes the only thing standing between a
             // `.exportedBundle` directory and a promise that it can restore a runtime.
-            guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return false }
-            return st.st_size >= 500_000_000
+            guard let st, (st.mode & S_IFMT) == S_IFREG else { return false }
+            return st.size >= 500_000_000
         }
         // Why this rule checks a volume identity at all (#26).
         //
@@ -530,17 +547,45 @@ extension Doctor {
             case missingOnMountedVolume
             /// The journal never recorded how this offload ended (finding B1).
             case interrupted
+            /// The installer path did not answer. Unknown, never missing and never permission to delete.
+            case didNotAnswer
         }
         let classified: [(offload: Offload, disposition: Disposition)] = offloads.map { o in
             guard o.finished else { return (o, .interrupted) }
-            if isUsableImage(o.installer) {
-                switch MountStatus.compareVolumeIdentity(recorded: o.volumeUUID, found: volumeUUIDAt(o.installer)) {
+            switch isUsableImage(o.installer) {
+            case nil:
+                return (o, .didNotAnswer)
+            case true?:
+                let foundUUID: String?
+                if Scanner.ioNeedsBound(o.installer) {
+                    switch BoundedIO.probe(path: o.installer, timeout: BoundedIO.externalTimeout, { volumeUUIDAt(o.installer) }) {
+                    case .timedOut: return (o, .didNotAnswer)
+                    case .value(let uuid): foundUUID = uuid
+                    }
+                } else {
+                    foundUUID = volumeUUIDAt(o.installer)
+                }
+                switch MountStatus.compareVolumeIdentity(recorded: o.volumeUUID, found: foundUUID) {
                 case .matches: return (o, .verified)
                 case .notRecorded: return (o, .unverifiable)
                 case .differs, .unreadable: return (o, .foreignVolume)
                 }
+            case false?:
+                break
             }
-            return (o, RuntimeOperations.isNotOnAMountedVolume(destination: o.installer) ? .disconnected : .missingOnMountedVolume)
+            let disconnected: Bool
+            if Scanner.ioNeedsBound(o.installer) {
+                switch BoundedIO.probe(
+                    path: o.installer, timeout: BoundedIO.externalTimeout,
+                    { RuntimeOperations.isNotOnAMountedVolume(destination: o.installer) })
+                {
+                case .timedOut: return (o, .didNotAnswer)
+                case .value(let answer): disconnected = answer
+                }
+            } else {
+                disconnected = RuntimeOperations.isNotOnAMountedVolume(destination: o.installer)
+            }
+            return (o, disconnected ? .disconnected : .missingOnMountedVolume)
         }
         func inState(_ states: Disposition...) -> [Offload] {
             classified.filter { states.contains($0.disposition) }.map(\.offload)
@@ -555,6 +600,7 @@ extension Doctor {
         let disconnected = inState(.disconnected)
         let missingOnMountedVolume = inState(.missingOnMountedVolume)
         let interrupted = inState(.interrupted)
+        let didNotAnswer = inState(.didNotAnswer)
 
         // Identity matching where the journal carries it. Entries written before `detail` gained the
         // runtime identity have `rid == nil` and cannot be matched — those degrade to neutral wording
@@ -622,6 +668,14 @@ extension Doctor {
                 + "returned as `\u{27}<name> 1\u{27}` after an unclean eject and left its old mount-point directory behind. Reconnect the original "
                 + "drive and re-run `xcodevaultctl doctor`; check `xcodevaultctl volumes` to see which is which."
             evidence = "CLAUDE.md rule 6 (a mount point is not an identity)"
+        } else if !didNotAnswer.isEmpty {
+            remediation =
+                "Do NOT run `xcrun simctl delete unavailable` — it is permanent. XCodeVault offloaded "
+                + "\(didNotAnswer.count == 1 ? "a runtime whose installer path" : "\(didNotAnswer.count) runtimes whose installer paths") "
+                + "did not answer (\(didNotAnswer.prefix(3).map { OwnershipAdvice.shellQuoted($0.installer) }.joined(separator: ", "))). "
+                + "Whether the installer is still there is unknown, not missing. Reconnect the volume or wait until it answers, then re-run "
+                + "`xcodevaultctl doctor`."
+            evidence = "NON_GOALS_AND_SAFETY.md rule 6"
         } else if !interrupted.isEmpty {
             remediation =
                 "Do NOT run `xcrun simctl delete unavailable` — it is permanent. XCodeVault began "
@@ -687,6 +741,12 @@ extension Doctor {
                     + "earlier offload \(missingOnMountedVolume.count == 1 ? "is" : "are") not on the volume where the journal says "
                     + "\(missingOnMountedVolume.count == 1 ? "it was" : "they were") — the drive is mounted and the file is not there, or is too "
                     + "small to be one (\(missingOnMountedVolume.prefix(3).map { OwnershipAdvice.shellQuoted($0.installer) }.joined(separator: ", "))).")
+        }
+        if !didNotAnswer.isEmpty, !remediation.contains("did not answer") {
+            warnings.append(
+                "Separately: \(didNotAnswer.count == 1 ? "an installer path" : "\(didNotAnswer.count) installer paths") recorded by an earlier "
+                    + "offload did not answer (\(didNotAnswer.prefix(3).map { OwnershipAdvice.shellQuoted($0.installer) }.joined(separator: ", "))). "
+                    + "Whether the installer is still there is unknown, not missing. Do not delete anything until the volume answers.")
         }
         if !interrupted.isEmpty, !remediation.contains("never recorded how it ended") {
             warnings.append(

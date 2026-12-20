@@ -293,7 +293,7 @@ public struct DriveSnapshot: Sendable, Equatable {
     /// Reads the disks and the mounted volumes through `runner`, and looks for a Time Machine marker at each mounted
     /// volume's root through `fileExists`.
     public static func read(
-        runner: CommandRunning = ProcessCommandRunner(), fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+        runner: CommandRunning = ProcessCommandRunner(), fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) throws -> DriveSnapshot {
         let disks = try DiskTopology.read(runner: runner)
         let found = try VolumeDiscovery.enumerate(runner: runner)
@@ -302,7 +302,20 @@ public struct DriveSnapshot: Sendable, Equatable {
         for v in volumes {
             // Never a network share: a dead server would stall this read, and a share is never a drive to prepare.
             guard let mp = v.mountPoint, mp != "/", !v.isNetwork else { continue }
-            if timeMachineMarkers.contains(where: { fileExists(mp + "/" + $0) }) { marked.insert(deviceID(v.deviceNode)) }
+            let markedHere: Bool
+            switch BoundedIO.probe(
+                path: mp, timeout: BoundedIO.externalTimeout,
+                {
+                    timeMachineMarkers.contains(where: { fileExists(mp + "/" + $0) })
+                })
+            {
+            case .timedOut:
+                // Unknown is not "not Time Machine". Treat the disk as marked so preparation refuses rather than erasing.
+                markedHere = true
+            case .value(let found):
+                markedHere = found
+            }
+            if markedHere { marked.insert(deviceID(v.deviceNode)) }
         }
         return DriveSnapshot(
             disks: disks, volumes: volumes, timeMachineMarkedVolumeIDs: marked, unreadableVolumeIDs: Set(found.unreadable.map(deviceID)))
