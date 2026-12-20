@@ -13048,31 +13048,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This path belongs to root, inside a folder root can read only with Full Disk Access. Whether the helper has that access isn’t known until it first runs."
+            "value" : "This path belongs to root, inside a folder root can read only with Full Disk Access. The helper has run live for Turn On Ownership; whether it has that access is still unmeasured."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Esta ruta pertenece a root, dentro de una carpeta que root solo puede leer con acceso total al disco. No se sabrá si el asistente tiene ese acceso hasta que se ejecute por primera vez."
+            "value" : "Esta ruta pertenece a root, dentro de una carpeta que root solo puede leer con acceso total al disco. El asistente ya se ejecutó en vivo para Activar la propiedad; si tiene ese acceso sigue sin medirse."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "このパスは root が所有し、root がフルディスクアクセスでしか読めないフォルダの中にあります。ヘルパーにそのアクセス権があるかは、初めて実行するまでわかりません。"
+            "value" : "このパスは root が所有し、root がフルディスクアクセスでしか読めないフォルダの中にあります。ヘルパーは所有権の有効化で実機実行済みですが、そのアクセス権があるかはまだ未計測です。"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Este caminho pertence ao root, dentro de uma pasta que o root só lê com Acesso Total ao Disco. Só se sabe se o auxiliar tem esse acesso quando ele rodar pela primeira vez."
+            "value" : "Este caminho pertence ao root, dentro de uma pasta que o root só lê com Acesso Total ao Disco. O auxiliar já rodou ao vivo para Ativar a propriedade; se ele tem esse acesso ainda não foi medido."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "此路径属于 root，位于 root 只有在具有完全磁盘访问权限时才能读取的文件夹中。助手是否具有该权限，要到它首次运行时才能知道。"
+            "value" : "此路径属于 root，位于 root 只有在具有完全磁盘访问权限时才能读取的文件夹中。助手已为“打开所有权”实际运行过；它是否具有该权限仍未测定。"
           }
         }
       }
@@ -23724,31 +23724,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This path belongs to root inside a folder where root was refused without Full Disk Access (H15); whether the helper has that access is unmeasured until its first live run (#30)."
+            "value" : "This path belongs to root inside a folder where root was refused without Full Disk Access (H15); the helper has run live for enableOwnership (H18), and whether it has that access is still unmeasured (#30)."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Esta ruta pertenece a root, dentro de una carpeta donde se rechazó a root sin Acceso total al disco (H15); si el asistente tiene ese acceso no se habrá medido hasta su primera ejecución real (#30)."
+            "value" : "Esta ruta pertenece a root, dentro de una carpeta donde se rechazó a root sin Acceso total al disco (H15); el asistente ya se ejecutó en vivo para enableOwnership (H18), y si tiene ese acceso sigue sin medirse (#30)."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "このパスは、フルディスクアクセスなしでは root でも拒否されたフォルダ内にある root 所有のパスです（H15）。ヘルパーにそのアクセスがあるかは、最初の実運用まで未計測です（#30）。"
+            "value" : "このパスは、フルディスクアクセスなしでは root でも拒否されたフォルダ内にある root 所有のパスです（H15）。ヘルパーは enableOwnership で実機実行済みですが（H18）、そのアクセスがあるかはまだ未計測です（#30）。"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Este caminho pertence ao root, dentro de uma pasta onde o root foi recusado sem Acesso Total ao Disco (H15); se o auxiliar tem esse acesso não foi medido até a sua primeira execução real (#30)."
+            "value" : "Este caminho pertence ao root, dentro de uma pasta onde o root foi recusado sem Acesso Total ao Disco (H15); o auxiliar já rodou ao vivo para enableOwnership (H18), e se ele tem esse acesso ainda não foi medido (#30)."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "此路径归 root 所有，位于一个在没有完全磁盘访问权限时连 root 也被拒绝的文件夹中（H15）；助手是否拥有该权限，在其首次实际运行之前尚未测定（#30）。"
+            "value" : "此路径归 root 所有，位于一个在没有完全磁盘访问权限时连 root 也被拒绝的文件夹中（H15）；助手已为 enableOwnership 实际运行过（H18），它是否拥有该权限仍未测定（#30）。"
           }
         }
       }

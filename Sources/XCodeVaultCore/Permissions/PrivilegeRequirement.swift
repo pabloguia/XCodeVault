@@ -3,9 +3,9 @@
 public enum PrivilegeRequirement: String, Sendable, Codable, CaseIterable {
     /// Root, reached only through the privileged helper's allowlisted verbs.
     case helper
-    /// Root inside `Caches/dyld`, where root itself was refused without Full Disk Access (H15). Whether the
-    /// helper — a launchd daemon, a different TCC context from a granted terminal — has that access is
-    /// unmeasured until its first live run (#30).
+    /// Root inside `Caches/dyld`, where root itself was refused without Full Disk Access (H15). The helper
+    /// has run live for `enableOwnership` (H18); whether that launchd daemon has Full Disk Access is still
+    /// unmeasured (#30).
     case helperWithFullDiskAccess
     /// Full Disk Access for XCodeVault itself: reading what macOS privacy protection hides from it.
     case appFullDiskAccess
