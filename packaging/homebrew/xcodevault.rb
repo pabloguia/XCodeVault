@@ -4,8 +4,8 @@
 #
 # `brew uninstall` deletes the bundle but leaves the SMAppService BTM registration behind
 # (research F7) — the `uninstall` stanza and the in-app "Uninstall helper" action both call the
-# daemon's unregister path. That stanza is kept for when the helper is actually shipped; today the
-# bundle contains no helper (see scripts/bundle-app.sh --with-helper).
+# daemon's unregister path. CI release candidates include the helper (ADR-0016); nothing is
+# published yet, and Part F of the runbook still gates a public release that ships it.
 cask "xcodevault" do
   version "0.1.0"
   sha256 "REPLACE_WITH_dist/XCodeVault-0.1.0.dmg.sha256"
