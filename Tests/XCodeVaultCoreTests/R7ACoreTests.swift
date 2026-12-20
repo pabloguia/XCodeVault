@@ -84,7 +84,8 @@ final class R7ACoreTests: XCTestCase {
     /// ownership until it is turned on.
     /// `mount` defaults to `/Volumes/<name>`. A test that previews Use This Drive passes a path that cannot exist, because the
     /// preview reads the folder at the mount point (`VaultFolderName.occupancy`), and a Mac with a real drive of that name
-    /// answered for it (2026-10-16: the operator's `XCodeVault` drive made the review refuse).
+    /// answered for it (2026-10-16: the operator's `XCodeVault` drive made the review refuse; 2026-12-20: the same drive
+    /// wedged `open` of the sentinel and hung the suite).
     static func snapshotWithMadeVolume(
         name: String = "XCodeVault", uuid: String = R6DriveTests.u(302), owners: Bool = true, mount: String? = nil
     ) throws -> DriveSnapshot {
@@ -94,6 +95,11 @@ final class R7ACoreTests: XCTestCase {
         snap.disks[i].containers[j].volumes.append(APFSVolumeInfo(id: "disk3s2", name: name, uuid: uuid))
         snap.volumes.append(R6DriveTests.volume("disk3s2", name, uuid: uuid, mount: mount ?? "/Volumes/" + name, owners: owners))
         return snap
+    }
+
+    /// A mount point that is not on this Mac, for a Use This Drive preview.
+    static func absentMadeVolumeMount() -> String {
+        NSTemporaryDirectory() + "xcv-made-volume-absent-\(UUID().uuidString)"
     }
 
     private func addVolumePlan() throws -> DiskPreparationPlan {

@@ -8,10 +8,12 @@ threat model, the allowlisted API and the reasoning behind both are in
 `docs/architecture/SECURITY_MODEL.md`; read it before reporting, and certainly before proposing a
 patch.
 
-The helper is currently **built and code-signed-gated, and reachable from no build made today**: since
-2026-09-28 the app can register it and call its two verbs, but only in a build signed by a usable team
-that includes the daemon, and none has been made (#30). That lowers the practical impact of a defect in
-it today. It does not lower the standard applied to changes.
+The helper is **built and code-signing-gated**. Since 2026-09-28 the app can register it and call its
+verbs, but only in a build signed by a usable team that includes the daemon. `enableOwnership` ran live
+on a signed local build (H18, 2026-10-07). CI has produced signed draft candidates that include the
+helper; none is published, and Part F of the release runbook has not run (#30). A source build still
+cannot reach it. That lowers the practical impact of a defect in an unpublished tree. It does not lower
+the standard applied to changes.
 
 ## Reporting a vulnerability
 

@@ -4,8 +4,9 @@
   secret, then a dropped CloudKit connection at `stapler validate`). Its exclusion of the helper is superseded by ADR-0016, which also widens what a compromised build job could get signed
   (a root daemon, not only user-level code; ADR-0016, Consequences).
 - Date: 2026-10-02
-- Related: ADR-0005 (public open-source release); M5 in STATUS.md; issue #30 (the helper has not run live in
-  a signed build). Operator steps: docs/process/RUNBOOK-M5-release-signing.md.
+- Related: ADR-0005 (public open-source release); M5 in STATUS.md; issue #30. As of 2026-10-07,
+  `enableOwnership` has run live on a signed local build (H18); Part F of the release runbook has not,
+  and no helper-bearing candidate is published. Operator steps: docs/process/RUNBOOK-M5-release-signing.md.
 
 ## Context
 

@@ -36,9 +36,9 @@ accepted as option A), #61 (no `xcv-*` scratch left in `$TMPDIR`), #60 (E21), #5
 **What is left is the list below**, "Open items". The entries under "Merged, with open follow-ups" are kept verbatim as
 the record each item came from; an item in them that is not in "Open items" has been done (where, is said there).
 
-## Open items (checked against `main`, 2026-10-31)
+## Open items (checked against `main`, 2026-12-19)
 
-Every pending thing, in one place. Each line names where it was recorded. Nothing here is on a branch.
+Every pending thing, in one place. Each line names where it was recorded. The rc.3 version bump and the honest-docs pass are on `cursor/rc3-honest-docs-95b1` until that lands.
 
 **Needs the operator at the Mac**
 

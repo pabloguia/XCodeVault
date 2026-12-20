@@ -223,7 +223,8 @@ require it as a precondition for any documented flow. Never modify `/System`.
   *processes*: inside `/Library/Developer/CoreSimulator/`, `mkdir`, `rm` and `mount_apfs` run as
   root failed with `EPERM` from a terminal without Full Disk Access and succeeded once that terminal
   had it. TCC applies to root. Whether a root **launchd daemon** — a different TCC context from a
-  granted terminal — has that access is **unmeasured** until the helper's first live run (#30).
+  granted terminal — has that access is **unmeasured**. `enableOwnership` ran live (H18, 2026-10-07)
+  and did not measure `Caches/dyld` (#30).
   ADR-0007 records what follows from it.
 - ~~The **GUI app**, running as the user, is the part that hits TCC enumerating `~/Library`.~~
   Struck with the claim above: the app is not the only part TCC applies to. The split itself stands:

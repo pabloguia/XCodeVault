@@ -2,9 +2,10 @@
 
 - Status: accepted (2026-09-28)
 - Date: 2026-09-28
-- Related: ADR-0003 (one domain layer; SwiftPM), ADR-0007 (permissions at need). Issue #30 (the helper has
-  never run live). Operator decision 2026-09-28: raise the coverage of new code with tests, not by excluding
-  the app from the measurement.
+- Related: ADR-0003 (one domain layer; SwiftPM), ADR-0007 (permissions at need). Issue #30. When this ADR
+  was accepted the helper had not run live; `enableOwnership` later ran on a signed local build (H18,
+  2026-10-07). Part F is still pending. Operator decision 2026-09-28: raise the coverage of new code with
+  tests, not by excluding the app from the measurement.
 
 ## Context
 

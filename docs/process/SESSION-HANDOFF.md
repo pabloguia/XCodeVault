@@ -35,7 +35,7 @@ Two corrections to that October text:
 - **Do not run Part F on the draft `v0.3.0-rc.2`.** That draft is from 2026-10-17. `main` has since taken #68 and #69. Cut `v0.3.0-rc.3` from current `main` first. ADR-0016 still keeps the helper out of a published release until Part F passes. Do not publish the candidate.
 - **Issue #30:** Part F is the gap. The body now says so; the September “no XPC client” filing is preserved as history under that heading.
 
-Earlier the same day: vulnerability alerts were turned on, `.github/dependabot.yml` was added (ADR-0020), and the helper-invariants mutation test stopped treating a torn `Package.swift` read as a missed bypass (CI run 44668385804). Automated security fixes stay off. Sonar skips `dependabot[bot]` because repository secrets are not in that actor's store.
+On 2026-12-13: vulnerability alerts were turned on, `.github/dependabot.yml` was added (ADR-0020), and the helper-invariants mutation test stopped treating a torn `Package.swift` read as a missed bypass (CI run 44668385804). Automated security fixes stay off. Sonar skips `dependabot[bot]` because repository secrets are not in that actor's store.
 
 ## Overnight 2026-10-30/31 (unattended; report in `.superpowers/sdd/RELATORIO-noite-2026-10-30.md`)
 
@@ -97,7 +97,7 @@ The last two pieces of research, in one paragraph each:
   before anything that boots or mounts. `test-common.sh`'s "an ordinary directory passes the target
   guard" fails whenever a device is booted — that is the guard working, not a regression.
 
-## What to do, in priority order (2026-12-13)
+## What to do, in priority order (2026-12-19)
 
 1. **Land `0.3.0-rc.3`, then the operator tags it, approves `sign`, and runs #30 Part F** on that build. This gates 0.3.0. Not the October draft. Do not publish the candidate.
 2. **The real-window checks** in STATUS "Open items" 2 (R3, R6, R7, R8, S4).

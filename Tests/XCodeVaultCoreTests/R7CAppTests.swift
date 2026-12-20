@@ -166,7 +166,7 @@ final class R7CAppTests: XCTestCase {
 
     func testUseDriveOpensUseThisDriveForTheProposedVolume() async throws {
         let media = PlanBuilderTests.mediaVault()
-        let m = model(drives: ScriptedDrives(try R7ACoreTests.snapshotWithMadeVolume()), checks: [media])
+        let m = model(drives: ScriptedDrives(try R7ACoreTests.snapshotWithMadeVolume(mount: R7ACoreTests.absentMadeVolumeMount())), checks: [media])
         await m.refresh()
         let action = try XCTUnwrap(m.plan?.step(.registerVault)?.action)
         XCTAssertEqual(action, .useDrive(diskID: "disk2", volumeUUID: R6DriveTests.u(302)))

@@ -63,7 +63,8 @@ Two of its answers are worth knowing before you start:
 
 - **If you do need to clear `dyld`, it is yours to do and `xcodevaultctl` cannot help.** The catalog
   marks `coreSimulatorSystemCaches` as `privilege: .root`, so `clean` lists it and stops — the helper
-  that would do it has a client as of issue #30 but no signed build to run under. Look first, then:
+  that would do it has run `enableOwnership` live (H18) but has not cleaned this path, and no
+  helper-bearing build is published. Look first, then:
 
   ```
   ls -la /Library/Developer/CoreSimulator/Caches/dyld
