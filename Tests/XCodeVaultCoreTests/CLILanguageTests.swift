@@ -67,6 +67,9 @@ final class CLILanguageTests: XCTestCase {
         // neither may carry text that was localized on the way. A registry that does not exist keeps the doctor off the
         // real one.
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("xcv-\(UUID().uuidString)/volumes.json")
+        let volumes = FileManager.default.temporaryDirectory.appendingPathComponent("xcv-vols-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: volumes, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: volumes) }
         var report = Fixtures.minimalReport()
         report.savings.deleteAndRegenerate.optionBytes = 42
         var usage = DiskUsage.zero
@@ -80,7 +83,7 @@ final class CLILanguageTests: XCTestCase {
                 categoryID: "coreSimulatorSystemCaches", path: "/fixture/dyld", exists: true, isSymlink: false, symlinkTarget: nil,
                 isMountPoint: false, usage: usage, volumeMountPoint: nil, onBootVolume: true))
         func encoded() throws -> (doctor: String, plans: [String]) {
-            let findings = Doctor().diagnoseAll(report: report, registry: VaultRegistry(url: missing))
+            let findings = Doctor(volumesDirectory: volumes.path).diagnoseAll(report: report, registry: VaultRegistry(url: missing))
             let plans = try SavingsBucket.allCases.map { try JSONOutput.encode(SavingsPlanner.rows(report: report, bucket: $0)) }
             return (try JSONOutput.encode(findings), plans)
         }

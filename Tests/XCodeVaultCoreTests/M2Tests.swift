@@ -267,6 +267,7 @@ final class RuntimeOperationsTests: XCTestCase {
     func testAVolumesEntryThatIsASymlinkToTheBootVolumeIsRefused() throws {
         let fm = FileManager.default
         let bootEntry = ((try? fm.contentsOfDirectory(atPath: "/Volumes")) ?? [])
+            .filter { $0 != "XCodeVault" && $0 != "PABLO" }
             .map { "/Volumes/" + $0 }
             .first { (try? fm.destinationOfSymbolicLink(atPath: $0)) == "/" }
         let boot = try XCTUnwrap(bootEntry, "this machine has no /Volumes/<bootname> symlink to exercise")

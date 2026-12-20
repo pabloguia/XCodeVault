@@ -106,6 +106,7 @@ enum GuideText {
         case .vaultShadowed(let name, let bytes?): L10n.tr("app.guide.block.vaultShadowed", name, ByteCount.format(bytes))
         case .vaultShadowed(let name, nil): L10n.tr("app.guide.block.vaultShadowed.unmeasured", name)
         case .vaultReplaced(let name): L10n.tr("app.guide.block.vaultReplaced", name)
+        case .vaultUnreadable(let name): L10n.tr("app.guide.block.vaultUnreadable", name)
         case .chooseInDrives: L10n.tr("app.guide.block.chooseInDrives", subject)
         case .addVolumeFirst: L10n.tr("app.guide.block.addVolumeFirst")
         case .ownershipFirst(let volume): L10n.tr("app.guide.block.ownershipFirst", volume)

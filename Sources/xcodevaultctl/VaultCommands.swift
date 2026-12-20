@@ -54,7 +54,8 @@ struct Vault: ParsableCommand {
             // The standard layout (R6, `VaultLayout`): the folders the app pre-fills as destinations. The vault is
             // registered either way; folders that cannot be made are a distinct outcome with its own exit code (I2).
             let outcome = DriveRegistration.outcome(vault: vv) {
-                try VaultLayout.createFolders(vaultDirectory: vv.vaultDirectory(atMountPoint: mountPoint))
+                try VaultLayout.createFolders(
+                    vaultDirectory: vv.vaultDirectory(atMountPoint: mountPoint), mountPoint: mountPoint, expectedVolumeUUID: vv.volumeUUID)
             }
             for folder in outcome.folders { print("  \(folder)") }
             if let why = outcome.foldersError {

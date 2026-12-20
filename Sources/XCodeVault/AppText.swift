@@ -98,6 +98,7 @@ enum AppText {
         case .foreign: L10n.tr("app.vault.state.foreign")
         case .ambiguous: L10n.tr("app.vault.state.ambiguous")
         case .sentinelMissing: L10n.tr("app.vault.state.sentinelMissing")
+        case .unreadable: L10n.tr("app.vault.state.unreadable")
         }
     }
 

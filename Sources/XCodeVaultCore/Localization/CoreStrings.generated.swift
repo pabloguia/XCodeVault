@@ -1318,6 +1318,13 @@ extension L10nCatalog {
       "pt-BR" : "Dados-sombra foram encontrados onde seu disco-cofre %@ é montado. Diagnóstico diz o que fazer.",
       "zh-Hans" : "在保管库 %@ 的挂载位置发现了影子数据。“健康状况”中有处理方法。"
     },
+    "app.guide.block.vaultUnreadable" : {
+      "en" : "Your vault %@ is connected, but it did not answer. Reconnect it or wait, then try again. Drives shows what is connected.",
+      "es" : "Tu bóveda %@ está conectada, pero no respondió. Vuelve a conectarla o espera, e inténtalo de nuevo. Discos muestra lo que está conectado.",
+      "ja" : "保管庫 %@ は接続されていますが、応答がありません。再接続するか待ってから、もう一度試してください。接続中のものは「ドライブ」で確認できます。",
+      "pt-BR" : "Seu disco-cofre %@ está conectado, mas não respondeu. Reconecte-o ou aguarde e tente de novo. Discos mostra o que está conectado.",
+      "zh-Hans" : "你的保管库 %@ 已连接，但没有响应。请重新连接或稍后再试。“磁盘”中可查看已连接的内容。"
+    },
     "app.guide.breakdown" : {
       "en" : "%1$@: %2$@",
       "es" : "%1$@: %2$@",
@@ -4152,6 +4159,13 @@ extension L10nCatalog {
       "ja" : "認識できません",
       "pt-BR" : "Não Reconhecido",
       "zh-Hans" : "无法识别"
+    },
+    "app.vault.state.unreadable" : {
+      "en" : "Did Not Answer",
+      "es" : "No respondió",
+      "ja" : "応答なし",
+      "pt-BR" : "Não Respondeu",
+      "zh-Hans" : "无响应"
     },
     "app.vault.state.verified" : {
       "en" : "Verified",

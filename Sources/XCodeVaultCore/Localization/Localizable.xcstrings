@@ -5425,6 +5425,40 @@
         }
       }
     },
+    "app.guide.block.vaultUnreadable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your vault %@ is connected, but it did not answer. Reconnect it or wait, then try again. Drives shows what is connected."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Seu disco-cofre %@ está conectado, mas não respondeu. Reconecte-o ou aguarde e tente de novo. Discos mostra o que está conectado."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tu bóveda %@ está conectada, pero no respondió. Vuelve a conectarla o espera, e inténtalo de nuevo. Discos muestra lo que está conectado."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "保管庫 %@ は接続されていますが、応答がありません。再接続するか待ってから、もう一度試してください。接続中のものは「ドライブ」で確認できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "你的保管库 %@ 已连接，但没有响应。请重新连接或稍后再试。“磁盘”中可查看已连接的内容。"
+          }
+        }
+      }
+    },
     "app.guide.breakdown" : {
       "localizations" : {
         "en" : {
@@ -19403,6 +19437,40 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "无法识别"
+          }
+        }
+      }
+    },
+    "app.vault.state.unreadable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Did Not Answer"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "No respondió"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "応答なし"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Não Respondeu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "无响应"
           }
         }
       }

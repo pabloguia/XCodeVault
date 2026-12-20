@@ -91,8 +91,14 @@ extension AppModel {
     func previewOperation() async {
         guard let sheet = operationSheet, sheet.phase == .review else { return }
         if sheet.kind.isDriveKind {
-            // R6: planned from the Drives snapshot, on this actor — pure Core; the run reads the disks again (H1 inside).
-            previewDriveOperation()
+            // Occupancy of the vault folder is filesystem I/O on the chosen drive. A wedged USB `open` used to freeze
+            // this actor for the whole BoundedIO deadline; the wait belongs off the pool, like every other preview.
+            operationSheet?.isPreviewing = true
+            let (kind, inputs, id, snapshot, vaults) = (sheet.kind, sheet.inputs, sheet.id, driveSnapshot, vaultChecks)
+            let computed = await Self.offThePool { Self.drivePreview(kind, inputs, snapshot: snapshot, vaults: vaults) }
+            guard operationSheet?.id == id, operationSheet?.kind == kind, operationSheet?.inputs == inputs, operationSheet?.phase == .review
+            else { return }
+            applyDrivePreview(computed)
             return
         }
         let missing = Self.inputBlockers(sheet.kind, sheet.inputs)
@@ -691,8 +697,9 @@ extension AppModel {
 
     /// The banner's lines (`MigrationRecovery`), oldest first: interrupted migrations, then failed ones whose partial copy
     /// may still be on disk (review I4), each once.
-    static func interruptedBanner(
-        _ entries: [JournalEntry], running: Set<String>, mayBePresent: (String) -> Bool = { MigrationEngine.presence(of: $0).mayBePresent }
+    nonisolated static func interruptedBanner(
+        _ entries: [JournalEntry], running: Set<String>,
+        mayBePresent: @escaping @Sendable (String) -> Bool = { MigrationEngine.presence(of: $0).mayBePresent }
     ) -> [InterruptedMigration] {
         let interrupted = MigrationRecovery.interrupted(entries, running: running)
         var items = interrupted.map { last in

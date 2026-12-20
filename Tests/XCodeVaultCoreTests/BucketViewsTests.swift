@@ -152,6 +152,7 @@ final class BucketViewsTests: XCTestCase {
         XCTAssertEqual(VaultStatus.make([check("A", .absent)]), .offline)
         XCTAssertEqual(VaultStatus.make([check("A", .absent), check("B", .foreign)]), .needsAttention(volumeName: "B"))
         XCTAssertEqual(VaultStatus.make([check("C", .sentinelMissing)]), .needsAttention(volumeName: "C"))
+        XCTAssertEqual(VaultStatus.make([check("D", .unreadable)]), .needsAttention(volumeName: "D"))
         XCTAssertEqual(VaultStatus.make([check("A", .absent), check("B", .movedMountPoint), check("C", .verified)]), .ready(volumeName: "B"))
     }
 

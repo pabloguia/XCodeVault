@@ -221,7 +221,7 @@ final class OffloadVolumeIdentityTests: XCTestCase {
     /// somebody else satisfies both. This is the only place in issue #26 where the recorded identity
     /// can prevent a loss rather than a wrong sentence afterwards.
     private func offloadAttempt(
-        recorded: String?, actual: String?, isMountPoint: @escaping (String) -> Bool = { _ in true },
+        recorded: String?, actual: String?, isMountPoint: @escaping @Sendable (String) -> Bool = { _ in true },
         libraryDirectory: String? = nil
     ) throws -> (runner: RecordingRunner, thrown: Error?, offloadEntries: Int) {
         // `simctl runtime delete` enabled, so the control case actually reaches the deletion. With

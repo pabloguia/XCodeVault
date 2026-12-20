@@ -399,6 +399,9 @@ final class R7CAppTests: XCTestCase {
         XCTAssertEqual(
             GuideText.blockText(.vaultReplaced("V"), subject: ""), "A different volume is mounted where your vault V should be. Drives shows what is connected."
         )
+        XCTAssertEqual(
+            GuideText.blockText(.vaultUnreadable("V"), subject: ""),
+            "Your vault V is connected, but it did not answer. Reconnect it or wait, then try again. Drives shows what is connected.")
         XCTAssertEqual(GuideText.actionTitle(.useDrive(diskID: "d", volumeUUID: "u")), "Use This Drive…")
         XCTAssertEqual(GuideText.actionTitle(.run(categoryID: "derivedData", bucket: .runFromExternal)), "Run…")
         XCTAssertNotNil(GuideText.warning("derivedDataTests"))

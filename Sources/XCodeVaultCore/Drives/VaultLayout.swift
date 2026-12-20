@@ -33,16 +33,22 @@ public enum VaultLayout {
     /// that cannot be created for lack of permission is reported with `OwnershipAdvice`, the same advice `vault init`
     /// gives for the vault directory itself.
     @discardableResult
-    public static func createFolders(vaultDirectory: String, fileManager: FileManager = .default) throws -> [String] {
+    public static func createFolders(
+        vaultDirectory: String, fileManager: FileManager = .default,
+        mountPoint: String? = nil, expectedVolumeUUID: String? = nil,
+        isMountPoint: @escaping @Sendable (String) -> Bool = { MountStatus.isMountPoint($0) },
+        volumeUUID: @escaping @Sendable (String) -> String? = { MountStatus.volumeUUID(at: $0) }
+    ) throws -> [String] {
         var created: [String] = []
         for purpose in Purpose.allCases {
             let dir = path(purpose, vaultDirectory: vaultDirectory)
             // Inside the vault directory, never through a symlink out of it.
             let inside: Bool
-            do { inside = try PathSafety.isContainedAllowingMissingParents(dir, in: vaultDirectory) } catch {
+            do { inside = try contained(dir, in: vaultDirectory) } catch {
                 throw VaultError("Cannot tell where \(dir) would be created: \(error). Nothing more was written.")
             }
             guard inside else { throw VaultError("\(dir) is not inside \(vaultDirectory). Nothing more was written.") }
+            try reassertVault(mountPoint: mountPoint, expectedVolumeUUID: expectedVolumeUUID, isMountPoint: isMountPoint, volumeUUID: volumeUUID)
             do {
                 try fileManager.createDirectory(atPath: dir, withIntermediateDirectories: true)
             } catch {
@@ -55,6 +61,54 @@ public enum VaultLayout {
             created.append(dir)
         }
         return created
+    }
+
+    /// Positive identity immediately before a write. A leftover `/Volumes/<name>` directory is the boot volume.
+    static func reassertVault(
+        mountPoint: String?, expectedVolumeUUID: String?,
+        isMountPoint: @escaping @Sendable (String) -> Bool, volumeUUID: @escaping @Sendable (String) -> String?
+    ) throws {
+        guard let mountPoint, let expectedVolumeUUID else { return }
+        let mounted: Bool
+        if Scanner.ioNeedsBound(mountPoint) {
+            switch BoundedIO.probe(path: mountPoint, timeout: BoundedIO.externalTimeout, { isMountPoint(mountPoint) }) {
+            case .timedOut: throw VaultError("\(mountPoint) did not answer. Nothing more was written.")
+            case .value(let answer): mounted = answer
+            }
+        } else {
+            mounted = isMountPoint(mountPoint)
+        }
+        guard mounted else {
+            throw VaultError("\(mountPoint) is no longer a mount point — the volume was unmounted. Nothing more was written.")
+        }
+        let observed: String?
+        if Scanner.ioNeedsBound(mountPoint) {
+            switch BoundedIO.probe(path: mountPoint, timeout: BoundedIO.externalTimeout, { volumeUUID(mountPoint) }) {
+            case .timedOut: throw VaultError("\(mountPoint) did not answer. Nothing more was written.")
+            case .value(let uuid): observed = uuid
+            }
+        } else {
+            observed = volumeUUID(mountPoint)
+        }
+        guard let observed else {
+            throw VaultError("Could not read the volume identity at \(mountPoint). Nothing more was written.")
+        }
+        guard observed.caseInsensitiveCompare(expectedVolumeUUID) == .orderedSame else {
+            throw VaultError("\(mountPoint) is now volume \(observed), not \(expectedVolumeUUID). Nothing more was written.")
+        }
+    }
+
+    static func contained(_ path: String, in root: String) throws -> Bool {
+        if Scanner.ioNeedsBound(path) || Scanner.ioNeedsBound(root) {
+            switch BoundedIO.probe(
+                path: path, timeout: BoundedIO.externalTimeout,
+                { (try? PathSafety.isContainedAllowingMissingParents(path, in: root)) ?? false })
+            {
+            case .timedOut: throw VaultError("\(path) did not answer. Nothing more was written.")
+            case .value(let inside): return inside
+            }
+        }
+        return try PathSafety.isContainedAllowingMissingParents(path, in: root)
     }
 }
 
@@ -69,7 +123,9 @@ extension VaultLayout {
     /// Any refusal creates nothing. Ownership failures carry `OwnershipAdvice`.
     public static func createStandardFolder(
         _ folder: String, vaultDirectory: String, vault: VaultVolume, check: (VaultVolume) -> VaultVolumeCheck = { VaultVerifier().check($0) },
-        volumeUUID: (String) -> String? = { MountStatus.volumeUUID(at: $0) }, fileManager: FileManager = .default
+        volumeUUID: @escaping @Sendable (String) -> String? = { MountStatus.volumeUUID(at: $0) },
+        isMountPoint: @escaping @Sendable (String) -> Bool = { MountStatus.isMountPoint($0) },
+        fileManager: FileManager = .default
     ) throws {
         let refusal = "Nothing was created. The vault \(vault.volumeName) is not the drive mounted here; check the drive and preview again."
         guard Purpose.allCases.contains(where: { path($0, vaultDirectory: vaultDirectory) == folder }) else {
@@ -79,22 +135,44 @@ extension VaultLayout {
         guard verified.isUsable, let mp = verified.currentMountPoint, vault.vaultDirectory(atMountPoint: mp) == vaultDirectory else {
             throw VaultError("\(vaultDirectory): \(refusal) (\(verified.state.rawValue): \(verified.detail))")
         }
-        let type = (try? fileManager.attributesOfItem(atPath: vaultDirectory))?[.type] as? FileAttributeType
+        let type: FileAttributeType?
+        if Scanner.ioNeedsBound(vaultDirectory) {
+            nonisolated(unsafe) let fm = fileManager
+            switch BoundedIO.probe(
+                path: vaultDirectory, timeout: BoundedIO.externalTimeout,
+                { (try? fm.attributesOfItem(atPath: vaultDirectory))?[.type] as? FileAttributeType })
+            {
+            case .timedOut: throw VaultError("\(vaultDirectory) did not answer. \(refusal)")
+            case .value(let found): type = found
+            }
+        } else {
+            type = (try? fileManager.attributesOfItem(atPath: vaultDirectory))?[.type] as? FileAttributeType
+        }
         guard type == .typeDirectory else {
             throw VaultError("\(vaultDirectory) is \(type == .typeSymbolicLink ? "a symbolic link" : "not a directory"). \(refusal)")
         }
         let onVolume: Bool
-        do { onVolume = try PathSafety.isContainedAllowingMissingParents(vaultDirectory, in: mp) } catch {
+        do { onVolume = try contained(vaultDirectory, in: mp) } catch {
             throw VaultError("Cannot tell where \(vaultDirectory) resolves: \(error). \(refusal)")
         }
-        guard onVolume, let found = volumeUUID(vaultDirectory), found.caseInsensitiveCompare(vault.volumeUUID) == .orderedSame else {
+        let found: String?
+        if Scanner.ioNeedsBound(vaultDirectory) {
+            switch BoundedIO.probe(path: vaultDirectory, timeout: BoundedIO.externalTimeout, { volumeUUID(vaultDirectory) }) {
+            case .timedOut: throw VaultError("\(vaultDirectory) did not answer. \(refusal)")
+            case .value(let uuid): found = uuid
+            }
+        } else {
+            found = volumeUUID(vaultDirectory)
+        }
+        guard onVolume, let found, found.caseInsensitiveCompare(vault.volumeUUID) == .orderedSame else {
             throw VaultError("\(vaultDirectory) is not on the vault's volume \(vault.volumeUUID). \(refusal)")
         }
         let inside: Bool
-        do { inside = try PathSafety.isContainedAllowingMissingParents(folder, in: vaultDirectory) } catch {
+        do { inside = try contained(folder, in: vaultDirectory) } catch {
             throw VaultError("Cannot tell where \(folder) would be created: \(error). Nothing was created.")
         }
         guard inside else { throw VaultError("\(folder) is not inside \(vaultDirectory). Nothing was created.") }
+        try reassertVault(mountPoint: mp, expectedVolumeUUID: vault.volumeUUID, isMountPoint: isMountPoint, volumeUUID: volumeUUID)
         do {
             try fileManager.createDirectory(atPath: folder, withIntermediateDirectories: true)
         } catch {
@@ -122,8 +200,8 @@ public enum DriveRegistration {
 
     public static func useDrive(
         _ volume: Volume, folderName: String = VaultVolume.directoryName, registry: VaultRegistry = VaultRegistry(), journal: Journal = Journal(),
-        isMountPoint: @Sendable (String) -> Bool = { MountStatus.isMountPoint($0) },
-        volumeUUID: @Sendable (String) -> String? = { MountStatus.volumeUUID(at: $0) }
+        isMountPoint: @escaping @Sendable (String) -> Bool = { MountStatus.isMountPoint($0) },
+        volumeUUID: @escaping @Sendable (String) -> String? = { MountStatus.volumeUUID(at: $0) }
     ) throws -> Outcome {
         guard !volume.isNetwork else { throw VaultError("\(volume.volumeName) is a network volume; a vault must be a local disk.") }
         // ADR-0015: the folder is the user's to name; one folder directly in the drive's root, whatever was typed.
@@ -141,7 +219,11 @@ public enum DriveRegistration {
         }
         let vault = try registry.register(volume, relativeDirectory: folderName, journal: journal, isMountPoint: isMountPoint, volumeUUID: volumeUUID)
         guard let mp = volume.mountPoint else { throw VaultError("Volume has no mount point.") }
-        return outcome(vault: vault) { try VaultLayout.createFolders(vaultDirectory: vault.vaultDirectory(atMountPoint: mp)) }
+        return outcome(vault: vault) {
+            try VaultLayout.createFolders(
+                vaultDirectory: vault.vaultDirectory(atMountPoint: mp), mountPoint: mp, expectedVolumeUUID: vault.volumeUUID,
+                isMountPoint: isMountPoint, volumeUUID: volumeUUID)
+        }
     }
 
     /// R8: the privileged step **Use This Drive** needs first, or nil when there is none. With ownership on, a volume's
@@ -151,7 +233,8 @@ public enum DriveRegistration {
     /// (`VaultDirectoryRefusal.helperAccepts`) and only while the folder is known to be absent: never for a folder that
     /// is there, or that cannot be looked at.
     public static func vaultFolderHelperStep(
-        _ volume: Volume, folderName: String = VaultVolume.directoryName, rootIsWritable: (String) -> Bool = { access($0, W_OK) == 0 },
+        _ volume: Volume, folderName: String = VaultVolume.directoryName,
+        rootIsWritable: @escaping @Sendable (String) -> Bool = { access($0, W_OK) == 0 },
         folderIsAbsent: ((String) -> Bool)? = nil
     ) -> PrivilegedAction? {
         let folderIsAbsent = folderIsAbsent ?? { VaultDirectoryRefusal.folderState($0) == .absent }
@@ -160,7 +243,12 @@ public enum DriveRegistration {
         guard let mp = volume.mountPoint, let uuid = volume.volumeUUID, VaultDirectoryRefusal.helperAccepts(mountPoint: mp, volumeUUID: uuid) else {
             return nil
         }
-        guard folderIsAbsent(mp + "/" + VaultVolume.directoryName), !rootIsWritable(mp) else { return nil }
+        let writable: Bool
+        switch BoundedIO.probe(path: mp, timeout: BoundedIO.externalTimeout, { rootIsWritable(mp) }) {
+        case .timedOut: writable = true  // unknown is not "needs the helper"
+        case .value(let answer): writable = answer
+        }
+        guard folderIsAbsent(mp + "/" + VaultVolume.directoryName), !writable else { return nil }
         return .createVaultDirectory(volumeUUID: uuid)
     }
 

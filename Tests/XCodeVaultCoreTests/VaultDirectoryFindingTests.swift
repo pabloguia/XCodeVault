@@ -173,7 +173,9 @@ final class VaultDirectoryFindingTests: XCTestCase {
 
     func testAFolderThatCannotBeLookedAtIsNotAbsent() throws {
         let t = TempDir()
-        XCTAssertEqual(try findings(t, volumes: [volume("/Volumes/VAULT")], folder: .unknown), [])
+        let f = try findings(t, volumes: [volume("/Volumes/VAULT")], folder: .unknown)
+        XCTAssertEqual(f.map(\.id), ["vault-dir-unreadable:\(uuid)"], "unknown is not absent, and it is not silence")
+        XCTAssertNil(f.first?.action, "the create offer is withheld until the folder can be read")
     }
 
     func testTheRealLstatSaysAbsentOnlyForENOENT() {
