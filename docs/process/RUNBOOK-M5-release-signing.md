@@ -1,7 +1,7 @@
 # RUNBOOK — M5: signing and notarizing releases in GitHub Actions
 
 Written 2026-09-29; Parts A and B done by the operator on 2026-10-02; Part C written 2026-10-02 (ADR-0010).
-**No release has run yet.** This is option 1 of the three discussed on 2026-09-29: the release is signed and
+**CI signing has produced draft candidates** (`v0.3.0-rc.2`, 2026-10-17); none is published. This is option 1 of the three discussed on 2026-09-29: the release is signed and
 notarized by a GitHub Actions workflow, with a certificate that exists only for CI.
 
 - Parts A and B are the operator's: Apple and GitHub configuration. Nothing in them touches this repository.

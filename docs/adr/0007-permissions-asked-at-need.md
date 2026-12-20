@@ -65,8 +65,9 @@ reads nothing and grants nothing; the switch stays the user's.
 - Availability comes from the build as well as from launchd: no usable team ID, or no daemon in the
   bundle, means "Not available in this build" whatever `SMAppService` reports — so no button that
   cannot work is ever shown (operator decision 2026-09-27).
-- "Unmeasured" is the only honest word for the daemon's Full Disk Access until the first live run
-  records it (#30).
+- "Unmeasured" is the only honest word for the daemon's Full Disk Access. The helper has run live
+  for `enableOwnership` (H18, 2026-10-07); that run did not measure Full Disk Access. Part F (#30)
+  still has to.
 
 ## Evidence
 

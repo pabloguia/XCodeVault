@@ -117,9 +117,9 @@ Measured before deciding:
   run, and re-running `publish` after its release exists fails at `gh release create`.
 - The helper stays out of CI releases. Adding it is a change to `release.yml` that the hygiene check refuses,
   so it has to come with this ADR superseded.
-- The signed workflow has not run. The first tag is its first test, and anything it gets wrong is found after
-  the operator approves. The DMG goes to a draft, never straight to users, and Part D of the runbook is how
-  the operator checks it.
+- The signed workflow has run: `v0.3.0-rc.2` is a draft from 2026-10-17. The DMG goes to a draft, never
+  straight to users, and Part D of the runbook is how the operator checks it. A published release still
+  waits on ADR-0016 and Part F.
 - `release.sh` still exists for local releases.
 
 ## Evidence
