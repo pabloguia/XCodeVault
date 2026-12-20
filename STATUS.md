@@ -1,6 +1,6 @@
 # XCodeVault — Status
 
-_Last updated: 2026-12-13 (evening; #79 merged — Actions majors from Dependabot #78). **The live sections are immediately below**: what is in flight, what is
+_Last updated: 2026-12-19 (0.3.0-rc.3 prepared from current `main`; public docs no longer say the helper has never run). **The live sections are immediately below**: what is in flight, what is
 blocked, and the next actions. Everything after them is an append-only chronological log, newest at
 the end — it is history, not instructions._
 
@@ -14,9 +14,7 @@ classification is in `docs/process/REVIEW-2026-09-17.md` §G12._
 
 ## In flight
 
-**Checked 2026-12-13 evening against `origin/main` (`e6ab298`, after #79).** Nothing in flight: no open pull request. One open issue (#30; Part F still needs the operator at the Mac; the issue body was rewritten 2026-12-13 to state the real gap and keep the September filing as history). #79 merged the Actions majors Dependabot proposed in #78 (checkout v7, upload-artifact v7, setup-java v6, sonarqube-scan-action v8); Sonar skips `dependabot[bot]` so a missing Dependabot-store `SONAR_TOKEN` is not a red pin review. #78 was closed as superseded. CI+Sonar on #79 were green (macos-15, macos-26, macos-26-intel, SonarQube Cloud).
-
-Vulnerability alerts were enabled the same day (ADR-0020). `.github/dependabot.yml` proposes weekly Swift and GitHub Actions updates and does not merge them. Automated security fixes stay off. The draft release `v0.3.0-rc.2` (2026-10-17) does not contain #68 or #69; Part F runs on a candidate cut from current `main`, not on that draft.
+**Checked 2026-12-19 against `origin/main` (`b044f34`, after #80).** Branch `cursor/rc3-honest-docs-95b1`: product and helper-contract version `0.3.0-rc.3`, and the public docs now say what H18 measured (`enableOwnership` live) and what is still unpublished. One open issue (#30; Part F still needs the operator at the Mac). The draft release `v0.3.0-rc.2` (2026-10-17) does not contain #68 or #69; Part F runs on `v0.3.0-rc.3` once that tag's CI-signed DMG exists, not on the October draft. ADR-0016 still keeps the helper out of a published release until Part F passes. The agent does not create the `v*` tag, approve `sign`, or publish the draft (runbook Parts D and F).
 
 **Overnight 2026-10-30/31, unattended** (report: `.superpowers/sdd/RELATORIO-noite-2026-10-30.md`). Newest first:
 
@@ -38,13 +36,13 @@ accepted as option A), #61 (no `xcv-*` scratch left in `$TMPDIR`), #60 (E21), #5
 **What is left is the list below**, "Open items". The entries under "Merged, with open follow-ups" are kept verbatim as
 the record each item came from; an item in them that is not in "Open items" has been done (where, is said there).
 
-## Open items (checked against `main`, 2026-10-31)
+## Open items (checked against `main`, 2026-12-19)
 
-Every pending thing, in one place. Each line names where it was recorded. Nothing here is on a branch.
+Every pending thing, in one place. Each line names where it was recorded. The rc.3 version bump and the honest-docs pass are on `cursor/rc3-honest-docs-95b1` until that lands.
 
 **Needs the operator at the Mac**
 
-1. **#30, Part F — the helper live.** From the runbook, on a clean start with a CI-signed build cut from current `main`: `createVaultDirectory`
+1. **#30, Part F — the helper live.** From the runbook, on a clean start with a CI-signed build of `0.3.0-rc.3`: `createVaultDirectory`
    (probably refused by TCC on a removable volume) and an update over an older daemon. ADR-0016 keeps the helper out of
    a published release until both pass. The **0.3.0-rc.2 draft (2026-10-17) stays unpublished and is not the build to use** — it predates #68 and #69.
 2. **Real-window checks** of features tested with fakes only:
@@ -395,6 +393,14 @@ review" or "never run" describe the entry when it was written; the merge is the 
   passphrase). Left here rather than deleted because the line above it is the reason it was blocked.
 
 ## Next three actions
+
+**2026-12-19:**
+
+1. **Land `0.3.0-rc.3` on `main`, then the operator tags `v0.3.0-rc.3`, approves `sign`, and runs Part F** on that DMG: `createVaultDirectory` on a scratch disk image (never a drive with data), `enableOwnership` again, an update over an older daemon, and an uninstall. ADR-0016 keeps the helper out of a published release until those pass. Do not publish the candidate. The draft `v0.3.0-rc.2` from 2026-10-17 does not contain #68 or #69.
+2. **The manual real-window checks** (Open items, item 2). Needs the operator at the Mac.
+3. **pt-BR, read by the operator.** es, ja and zh-Hans stay `needs_review`. E21's open edges stay optional; nothing decides on them.
+
+_Superseded 2026-12-19 by the list above; kept as written:_
 
 **2026-12-13, after the re-check against `68e7b61`:**
 
@@ -3801,3 +3807,11 @@ pre-registered and committed first. Both variants on the same donor: the clean u
 same empty `root:admin` directory, not a mount point, nothing written. A surprise removal behaved like a clean one.
 Found on the way, read-only: the watchOS cache was born within minutes of E20 arm 3's `simctl runtime add`, after a
 `runtime delete` had removed it — a candidate trigger for the rebuild (a runtime install), not yet a finding.
+
+## 2026-12-19 — 0.3.0-rc.3 prepared; public docs no longer say the helper has never run
+
+`main` was at `b044f34` (#80). The product and helper-contract version moved to `0.3.0-rc.3` so a candidate can be
+cut from current `main` (the October `v0.3.0-rc.2` draft predates #68 and #69). README, USER_GUIDE, UX_AND_CLI and
+SECURITY_MODEL now say what H18 measured (`enableOwnership` live, 2026-10-07) and what is still unpublished. Part F
+(#30), the real-window checks, and the operator's pt-BR review remain. ADR-0016 still keeps the helper out of a
+published release until Part F passes. The candidate is not to be published.

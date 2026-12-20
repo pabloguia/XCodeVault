@@ -4,8 +4,9 @@
   secret, then a dropped CloudKit connection at `stapler validate`). Its exclusion of the helper is superseded by ADR-0016, which also widens what a compromised build job could get signed
   (a root daemon, not only user-level code; ADR-0016, Consequences).
 - Date: 2026-10-02
-- Related: ADR-0005 (public open-source release); M5 in STATUS.md; issue #30 (the helper has not run live in
-  a signed build). Operator steps: docs/process/RUNBOOK-M5-release-signing.md.
+- Related: ADR-0005 (public open-source release); M5 in STATUS.md; issue #30. As of 2026-10-07,
+  `enableOwnership` has run live on a signed local build (H18); Part F of the release runbook has not,
+  and no helper-bearing candidate is published. Operator steps: docs/process/RUNBOOK-M5-release-signing.md.
 
 ## Context
 
@@ -116,9 +117,9 @@ Measured before deciding:
   run, and re-running `publish` after its release exists fails at `gh release create`.
 - The helper stays out of CI releases. Adding it is a change to `release.yml` that the hygiene check refuses,
   so it has to come with this ADR superseded.
-- The signed workflow has not run. The first tag is its first test, and anything it gets wrong is found after
-  the operator approves. The DMG goes to a draft, never straight to users, and Part D of the runbook is how
-  the operator checks it.
+- The signed workflow has run: `v0.3.0-rc.2` is a draft from 2026-10-17. The DMG goes to a draft, never
+  straight to users, and Part D of the runbook is how the operator checks it. A published release still
+  waits on ADR-0016 and Part F.
 - `release.sh` still exists for local releases.
 
 ## Evidence

@@ -94,5 +94,5 @@ public struct ScanReport: Sendable, Codable, Equatable {
 }
 
 public enum XCodeVaultVersion {
-    public static let current = "0.3.0-rc.2"
+    public static let current = "0.3.0-rc.3"
 }

@@ -87,13 +87,14 @@ final class R7DTests: XCTestCase {
     // MARK: 3. Reload re-reads the drives
 
     func testRefreshReReadsTheDrivesSoAnOwnershipChangeShows() async throws {
-        let drives = ScriptedDrives(try R7ACoreTests.snapshotWithMadeVolume(owners: false))
+        let mount = R7ACoreTests.absentMadeVolumeMount()
+        let drives = ScriptedDrives(try R7ACoreTests.snapshotWithMadeVolume(owners: false, mount: mount))
         let m = model(drives: drives, checks: [PlanBuilderTests.mediaVault()])
         await m.refresh()
         XCTAssertEqual(m.plan?.step(.prepareDrive)?.state, .next)
         let reads = drives.reads
         // The user turns ownership on in Finder; then ⌘R / the toolbar's refresh.
-        drives.snapshot = try R7ACoreTests.snapshotWithMadeVolume(owners: true)
+        drives.snapshot = try R7ACoreTests.snapshotWithMadeVolume(owners: true, mount: mount)
         await m.refresh()
         XCTAssertGreaterThan(drives.reads, reads, "refresh() reads the drives as well as the scan")
         XCTAssertEqual(m.plan?.step(.prepareDrive)?.state, .done)

@@ -172,15 +172,16 @@ require it as a precondition for any documented flow. Never modify `/System`.
 
 ### Registration
 
-> **Written, unit-tested, never run live (2026-09-28).** `HelperClient` registers and unregisters the
+> **Written and unit-tested (2026-09-28); `enableOwnership` ran live 2026-10-07 (H18).** `HelperClient` registers and unregisters the
 > daemon through `SMAppService.daemon(plistName:)`, opens Login Items & Extensions for the approval, and
-> calls the two verbs over one connection per message, whose replies are checked against the helper's
+> calls the verbs over one connection per message, whose replies are checked against the helper's
 > code-signing requirement — the replies, not the requests (xpc/connection.h:790-793; measured in-process
-> 2026-09-28; the M5 fix is a TODO on `helperRequirement`). The app decides when through Core's
-> `HelperApprovalFlow` and `PrivilegedActionRunner`, tested with fakes, and offers any of it only to a
-> build signed by a usable team that includes the daemon. None of it has run against a real daemon: no
-> build has had a real Developer ID team ID (M5), and `scripts/bundle-app.sh` keeps the daemon behind
-> `--with-helper`, off by default (#30). `COMPATIBILITY_MATRIX.md` records it as pending.
+> 2026-09-28). M5 added a version handshake (`begin`) so a stale daemon cannot act on a verb first
+> (ADR-0016). The app decides when through Core's
+> `HelperApprovalFlow` and `PrivilegedActionRunner`, and offers any of it only to a
+> build signed by a usable team that includes the daemon. Part F of the release runbook
+> (`createVaultDirectory` under TCC, update over an older daemon) has not run (#30).
+> `COMPATIBILITY_MATRIX.md` records that gap.
 
 - Use **`SMAppService.daemon(plistName:)`** (macOS 13+). `SMJobBless` is deprecated as
   of macOS 13 and, per ADR-0001, we do not ship a parallel SMJobBless path.
@@ -222,7 +223,8 @@ require it as a precondition for any documented flow. Never modify `/System`.
   *processes*: inside `/Library/Developer/CoreSimulator/`, `mkdir`, `rm` and `mount_apfs` run as
   root failed with `EPERM` from a terminal without Full Disk Access and succeeded once that terminal
   had it. TCC applies to root. Whether a root **launchd daemon** — a different TCC context from a
-  granted terminal — has that access is **unmeasured** until the helper's first live run (#30).
+  granted terminal — has that access is **unmeasured**. `enableOwnership` ran live (H18, 2026-10-07)
+  and did not measure `Caches/dyld` (#30).
   ADR-0007 records what follows from it.
 - ~~The **GUI app**, running as the user, is the part that hits TCC enumerating `~/Library`.~~
   Struck with the claim above: the app is not the only part TCC applies to. The split itself stands:

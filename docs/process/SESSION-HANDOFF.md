@@ -3,7 +3,7 @@
 Starting point for a new session. Project at `~/projects/XCodeVault`, public at
 `github.com/pabloguia/XCodeVault` since 2026-09-18.
 
-> **State verified 2026-12-13 evening, against `origin/main` at `e6ab298` (#79 merged; Dependabot #78 closed).**
+> **State verified 2026-12-19, against `origin/main` at `b044f34` (#80 merged).** The working branch prepares `0.3.0-rc.3`.
 > Point-in-time — re-verify before acting, including what is
 > written here. When you finish an item, update this page along with `STATUS.md`. Git, CI and the issue tracker were
 > re-read that day. Disk and runtime numbers below were not: the 2026-10-25 machine section is still the last measurement,
@@ -26,16 +26,16 @@ Starting point for a new session. Project at `~/projects/XCodeVault`, public at
 4. `docs/architecture/COMPATIBILITY_MATRIX.md` — the entries from "E20" to the end of the file.
 5. `docs/adr/0020-dependency-updates-are-proposed.md` — Dependabot proposes, it does not merge, and it has not bumped a major.
 
-## Where things stand (2026-12-13 evening)
+## Where things stand (2026-12-19)
 
-`main` is at `e6ab298` (#79: reviewed Actions majors from Dependabot #78; #78 closed). No open pull request. Open issue: #30 (Part F — needs the operator; body rewritten 2026-12-13). The product is unchanged from the October description below: accounting, cleanup of regenerable data, the Runtime Library flow, disconnect safety, and the SwiftUI app. H20 is not product (ADR-0019, option A).
+`main` is at `b044f34` (#80: STATUS after #79). No open pull request on `main`. Open issue: #30 (Part F — needs the operator). The product is unchanged from the October description below: accounting, cleanup of regenerable data, the Runtime Library flow, disconnect safety, and the SwiftUI app. H20 is not product (ADR-0019, option A). The working branch bumps the version to `0.3.0-rc.3` so a candidate can be cut from current `main`.
 
 Two corrections to that October text:
 
-- **Do not run Part F on the draft `v0.3.0-rc.2`.** That draft is from 2026-10-17. `main` has since taken #68 and #69. Cut a candidate from current `main` first. ADR-0016 still keeps the helper out of a published release until Part F passes.
+- **Do not run Part F on the draft `v0.3.0-rc.2`.** That draft is from 2026-10-17. `main` has since taken #68 and #69. Cut `v0.3.0-rc.3` from current `main` first. ADR-0016 still keeps the helper out of a published release until Part F passes. Do not publish the candidate.
 - **Issue #30:** Part F is the gap. The body now says so; the September “no XPC client” filing is preserved as history under that heading.
 
-Earlier the same day: vulnerability alerts were turned on, `.github/dependabot.yml` was added (ADR-0020), and the helper-invariants mutation test stopped treating a torn `Package.swift` read as a missed bypass (CI run 44668385804). Automated security fixes stay off. Sonar skips `dependabot[bot]` because repository secrets are not in that actor's store.
+On 2026-12-13: vulnerability alerts were turned on, `.github/dependabot.yml` was added (ADR-0020), and the helper-invariants mutation test stopped treating a torn `Package.swift` read as a missed bypass (CI run 44668385804). Automated security fixes stay off. Sonar skips `dependabot[bot]` because repository secrets are not in that actor's store.
 
 ## Overnight 2026-10-30/31 (unattended; report in `.superpowers/sdd/RELATORIO-noite-2026-10-30.md`)
 
@@ -97,9 +97,9 @@ The last two pieces of research, in one paragraph each:
   before anything that boots or mounts. `test-common.sh`'s "an ordinary directory passes the target
   guard" fails whenever a device is booted — that is the guard working, not a regression.
 
-## What to do, in priority order (2026-12-13)
+## What to do, in priority order (2026-12-19)
 
-1. **Cut a release candidate from current `main`, then #30, Part F** on that build, with the operator at the Mac. This gates 0.3.0. Not the October draft.
+1. **Land `0.3.0-rc.3`, then the operator tags it, approves `sign`, and runs #30 Part F** on that build. This gates 0.3.0. Not the October draft. Do not publish the candidate.
 2. **The real-window checks** in STATUS "Open items" 2 (R3, R6, R7, R8, S4).
 3. **pt-BR, read by the operator.** The other three languages stay `needs_review`. E21's edges stay optional.
 

@@ -9,15 +9,17 @@ The blocking findings from the same reviews were fixed; see `STATUS.md` for that
 
 ## Privileged helper
 
-> **Updated 2026-09-28.** Since the user-first permissions work the app's code can open a connection —
-> gated on a build signed by a usable team that includes the daemon, and none has been made. The list
-> below was re-verified against the helper's code that day; `scripts/bundle-app.sh` carries the result.
+> **Updated 2026-12-19.** Since the user-first permissions work the app's code can open a connection —
+> gated on a build signed by a usable team that includes the daemon. A signed local build ran
+> `enableOwnership` live (H18, 2026-10-07). CI draft candidates include the helper and are unpublished.
+> The list below was re-verified against the helper's code on 2026-09-28; `scripts/bundle-app.sh`
+> carries the result.
 
-Nothing here is reachable from a shipped artifact. None contains the helper — `bundle-app.sh` gates
-the binary and the LaunchDaemon plist behind `--with-helper`, off by default — and the client code
-that connects to it (deliverable 4 of the 2026-09-27 permissions plan) runs only in a build signed by a
-usable team that includes the daemon, which no build has been. **Every item below becomes live the
-moment that flag is used in a release**, which is why the same list is repeated beside the flag in
+Nothing here is reachable from a published artifact: none has been published. CI drafts include the
+helper (`--with-helper` in the release workflow, ADR-0016). A source build still omits it. The client
+code that connects (deliverable 4 of the 2026-09-27 permissions plan) runs only in a build signed by a
+usable team that includes the daemon. **Every item below becomes live the moment a helper-bearing
+build is published**, which is why the same list is repeated beside the flag in
 `scripts/bundle-app.sh`.
 
 - ~~**Path-based cleanup verb.**~~ **Fixed 2026-09-18** (issue #1). The verb now walks every

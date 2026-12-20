@@ -10,10 +10,10 @@ import XCodeVaultHelperProtocol
 /// below is read by a reviewer rather than assumed.
 ///
 /// **What exists here and what does not (issue #30).** The connection's configuration, registration and
-/// the two verb calls are here and unit-tested, the calls with a fake connection. None of it has run
-/// against a real daemon: no code called `register()` before deliverable 4 of the 2026-09-27 permissions
-/// plan, and no build has had a real Developer ID team ID, which both ends of the connection require. That
-/// is M5, and the compatibility matrix records it as pending, not as working.
+/// the two verb calls are here and unit-tested, the calls with a fake connection. A signed local build
+/// registered the helper and ran `enableOwnership` live (H18, 2026-10-07). `createVaultDirectory` live,
+/// an update over an older daemon, and a published helper-bearing candidate are still Part F. A source
+/// build still has no real Developer ID team ID, which both ends of the connection require.
 public struct HelperClient: Sendable {
 
     /// Substituted by `scripts/bundle-app.sh` at bundle time, exactly as the daemon's own team ID
@@ -115,7 +115,8 @@ public struct HelperClient: Sendable {
     let runningTeam: @Sendable () -> String?
 
     /// launchd's side of the helper as one value, so a test sees every call and none reaches Background Task
-    /// Management or opens System Settings: registration, approval and removal never run live before M5 (#30).
+    /// Management or opens System Settings. Registration and approval ran live on the H18 signed local build
+    /// (2026-10-07); removal has not been measured, and Part F of the release runbook is still pending (#30).
     /// Internal, like `makeConnection`: the public initialiser installs `.live` and nothing else can.
     struct Daemon: Sendable {
         let status: @Sendable () -> SMAppService.Status
@@ -255,7 +256,7 @@ public struct HelperClient: Sendable {
     /// ad-hoc-signed `.app` that *did* carry `Contents/Library/LaunchDaemons/` and still measured
     /// `.notFound`. So: `.notFound` here, for a reason nobody has established. A properly signed,
     /// `SMAppService`-registered install is *expected* to answer `.notRegistered`, and that is
-    /// unverified — nothing in this repository can produce a signed daemon (issue #30, M5).
+    /// unverified for a CI-signed candidate (Part F, issue #30). A signed local build did register (H18).
     /// Callers must treat both as "not installed" and neither as an error.
     ///
     /// **This is an installation hint, never an authentication signal.** It reports the registration
@@ -306,9 +307,9 @@ public struct HelperClient: Sendable {
 
     // MARK: - Registration (deliverable 4 of the 2026-09-27 permissions plan)
     //
-    // **Never called live.** No build has had a real Developer ID team ID (M5, issue #30), and both ends
-    // of the connection require one. The decisions around these calls — when to register, how long to
-    // wait, what counts as approved — live in Core's `HelperApprovalFlow`, tested with a fake.
+    // Registration ran live on the H18 signed local build (2026-10-07). A source build still has no real
+    // Developer ID team ID, and both ends of the connection require one. The decisions around these calls —
+    // when to register, how long to wait, what counts as approved — live in Core's `HelperApprovalFlow`.
 
     /// Registers the daemon. For a daemon this lands in "requires approval": the user approves it in System
     /// Settings ▸ General ▸ Login Items & Extensions, with administrator authentication.

@@ -6,11 +6,10 @@ import XCTest
 
 /// Issues #3, #4 and #5 — the three privileged-helper findings.
 ///
-/// The helper has never run: no daemon registered, no XPC connection opened, and no shipped
-/// artifact contains it (`bundle-app.sh` gates it behind `--with-helper`, off by default). All
-/// three become live the moment that flag is used in a release, which is why they are fixed now
-/// and why every one of these tests exercises the real primitive rather than a mock — there is no
-/// production experience to fall back on if the test is wrong.
+/// `enableOwnership` has run live on a signed local build (H18, 2026-10-07). No helper-bearing
+/// artifact is published, and Part F (`createVaultDirectory` under TCC, update over an older
+/// daemon) has not run (#30). These tests still exercise the real primitive rather than a mock:
+/// a published helper has no production history to fall back on if a test is wrong.
 final class HelperAuditAndVolumeTests: XCTestCase {
 
     // MARK: issue #3 — ATTR_VOL_UUID parsed without ATTR_CMN_RETURNED_ATTRS

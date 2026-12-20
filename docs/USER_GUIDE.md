@@ -18,14 +18,14 @@ system prompt, not a command for you to paste.
 | Permission | Asked for when | Why | How XCodeVault asks | In this build |
 |---|---|---|---|---|
 | **Full Disk Access** | A scan could not read some folders because macOS privacy protection refused it, or could not fully read a size | Those folders' sizes are missing from the totals until it is granted | It opens System Settings ▸ Privacy & Security ▸ Full Disk Access. You switch it on; when you come back, the app notices and scans again. Code cannot grant this permission, so the app never tries | `xcodevaultctl permissions` reports it. The app asks when a scan was refused, and its Access screen shows the state (built and unit-tested; not yet exercised on screen) |
-| **Privileged helper** — a background item that runs as root | You choose an action that needs root: creating the vault folder on a drive whose top folder belongs to root, or turning ownership on for a drive (both experimental). Emptying the CoreSimulator dyld cache is not offered by this release (ADR-0016): the app shows the manual route | Those paths belong to root. The helper can do only a fixed list of actions, on paths it resolves itself | A one-sentence sheet with **Allow**. macOS then asks you to approve the helper once, in System Settings ▸ General ▸ Login Items & Extensions, with an administrator password — macOS's prompt, not XCodeVault's | Not available in any build made today: it needs a signed build that includes the helper (issue #30), and it has never run live. Until then the app's helper row says "Not in this build" and shows what to do instead: it needs a signed build that includes the helper, and none is released yet; where there is a manual route, `vault init` and `doctor` print the command for the vault folder; the dyld cache stays listed, not cleaned |
+| **Privileged helper** — a background item that runs as root | You choose an action that needs root: creating the vault folder on a drive whose top folder belongs to root, or turning ownership on for a drive (both experimental). Emptying the CoreSimulator dyld cache is not offered by this release (ADR-0016): the app shows the manual route | Those paths belong to root. The helper can do only a fixed list of actions, on paths it resolves itself | A one-sentence sheet with **Allow**. macOS then asks you to approve the helper once, in System Settings ▸ General ▸ Login Items & Extensions, with an administrator password — macOS's prompt, not XCodeVault's | A source build's helper row says "Not in this build" and shows what to do instead: the helper needs a signed build that includes it, and none is released yet. `enableOwnership` has run live on the operator's drive (H18, 2026-10-07). Part F (`createVaultDirectory` under TCC, update over an older daemon) has not (issue #30). Where there is a manual route, `vault init` and `doctor` print the command for the vault folder; the dyld cache stays listed, not cleaned |
 
 Three details that are easy to get wrong:
 
 - **Full Disk Access is granted per app.** For `xcodevaultctl`, macOS decides by the app you run it
   from — usually your terminal — so that is the one to switch on: H15 recorded a grant to one
   terminal app that did not reach a process started another way. For `XCodeVault.app` itself this
-  is unmeasured: no signed build has been made.
+  is unmeasured: signed draft candidates exist, and Full Disk Access on the app has not been recorded.
 - **The tools an app starts work inside its grant** — the same rule that makes your terminal's grant
   reach the commands you run in it (H15). `XCodeVault.app` starts system tools, and the developer tools
   `xcrun` resolves for the Xcode chosen with `xcode-select` — through `xcrun`'s own per-user cache, which
@@ -35,7 +35,8 @@ Three details that are easy to get wrong:
   are read, not run (ADR-0009).
 - **Whether the helper itself needs Full Disk Access is unmeasured.** Emptying the dyld cache needed
   root *with* Full Disk Access when it was measured from a terminal (H15). The helper runs as a
-  launchd daemon, which is a different context, and it has never run live (issue #30).
+  launchd daemon, which is a different context. `enableOwnership` has run live (H18); whether the
+  daemon has Full Disk Access for `Caches/dyld` is still unmeasured (issue #30).
 
 Nothing else is requested. macOS itself may ask about removable volumes the first time an app
 touches one — a system category with no API to check or request it in advance. Whether macOS asks
@@ -310,7 +311,7 @@ signed, not a release) may appear in the list under its path, such as `…/XCode
 icon; it is the same app. **Install Helper…**
 registers the helper and opens Login Items & Extensions, where you approve it; the sheet waits for your approval, with
 **Open System Settings** and **Stop Waiting**. In a build that cannot reach the helper —
-every build made today — its row says "Not in this build" and, instead of a button, a condition: the helper needs a signed
+every source build — its row says "Not in this build" and, instead of a button, a condition: the helper needs a signed
 build that includes it, and none is released yet (issue #30); its tooltip says that where there is a manual route, you
 run the step that `xcodevaultctl doctor` or `xcodevaultctl vault init` prints. In such a build the Overview does not show the helper's row:
 it stays on the Access screen and above the Delete table, with the bytes it holds back. To undo, switch the permission
@@ -411,7 +412,7 @@ Because the data is regenerable, which is why it was offered for cleaning:
 - **Delete Selected… is disabled**: no row that `clean` may delete is selected. Rows that need root
   do not count; their marker in the **Markers** column says what they lack.
 - **A row says it needs root, or the helper says "Not in this build"**: XCodeVault's only route to root is
-  its privileged helper, and this build cannot reach it — no build made today can (see
+  its privileged helper, and this build cannot reach it — a source build cannot (see
   [Permissions](#permissions-which-when-why-and-how-the-app-asks)). The app never shows a button that
   cannot work: it shows the manual route instead, where one exists. With a build that can reach the
   helper, the same place shows a button that asks for it at that moment.

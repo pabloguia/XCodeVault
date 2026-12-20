@@ -192,7 +192,7 @@ are the only privileged path.
 - **Full Disk Access at need** (shipped 2026-09-28, not yet exercised on screen): the Overview shows the Full Disk
   Access row only when a scan reports folders refused with `EPERM`, or a size it could not fully read, and only while
   the grant is not known to be present (`AccessChecklist.banner`; at most one row there).
-- **The helper at need** (shipped 2026-09-28, gated on a signed build; never run live): choosing a root action opens a sheet with one sentence of
+- **The helper at need** (shipped 2026-09-28, gated on a signed build; `enableOwnership` ran live on 2026-10-07, Part F still pending): choosing a root action opens a sheet with one sentence of
   why and **Allow**; then `register()`, `SMAppService.openSystemSettingsLoginItems()`, poll the
   status, and run the action when it reaches `enabled`. **Uninstall…** calls `unregister()`. The Delete view shows
   the helper's row above its table when a listed row needs root and the helper is not enabled.
@@ -202,8 +202,8 @@ are the only privileged path.
   `doctor` or `vault init` prints it. Such a build's helper row is not an Overview banner (nothing there can act on it);
   the Access screen and the Delete view still show it, with the root-only bytes. A screen says it once: where the helper's row is
   shown, the root action's own control below it does not repeat it.
-- Whether the launchd daemon needs Full Disk Access for `Caches/dyld` is **unmeasured** until the
-  helper's first live run (#30).
+- Whether the launchd daemon needs Full Disk Access for `Caches/dyld` is **unmeasured**. `enableOwnership`
+  has run live (H18); the dyld-cache path has not (#30).
 
 ## Doctor subsystem
 
