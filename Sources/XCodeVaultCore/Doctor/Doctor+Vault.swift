@@ -343,7 +343,7 @@ extension Doctor {
         // invitation to dismiss the one leftover most worth looking at.
         func sizeLabel(_ path: String) -> String {
             let measured: DiskUsage?
-            if path.hasPrefix("/Volumes/") {
+            if path.hasPrefix("/Volumes/") || BoundedIO.shouldBound(path) {
                 switch BoundedIO.probe(path: path, timeout: BoundedIO.externalTimeout, { DiskUsage.measure(path) }) {
                 case .timedOut: return "size unknown"
                 case .value(let usage): measured = usage

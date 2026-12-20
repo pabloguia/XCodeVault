@@ -254,7 +254,7 @@ public struct VaultRegistry: Sendable {
     /// A wedged mount's `statfs` does not return. Timeout refuses and writes nothing.
     private static func requireMountPoint(_ mp: String, isMountPoint: @escaping @Sendable (String) -> Bool, otherwise: String) throws {
         let mounted: Bool
-        if mp.hasPrefix("/Volumes/") || BoundedIO.shouldHang(mp) {
+        if mp.hasPrefix("/Volumes/") || BoundedIO.shouldBound(mp) {
             switch BoundedIO.probe(path: mp, timeout: BoundedIO.externalTimeout, { isMountPoint(mp) }) {
             case .timedOut: throw VaultError("\(mp) did not answer. Nothing was written.")
             case .value(let answer): mounted = answer
@@ -284,7 +284,7 @@ public struct VaultRegistry: Sendable {
     }
 
     private static func volumeUUIDOrThrow(_ mp: String, volumeUUID: @escaping @Sendable (String) -> String?) throws -> String? {
-        if mp.hasPrefix("/Volumes/") || BoundedIO.shouldHang(mp) {
+        if mp.hasPrefix("/Volumes/") || BoundedIO.shouldBound(mp) {
             switch BoundedIO.probe(path: mp, timeout: BoundedIO.externalTimeout, { volumeUUID(mp) }) {
             case .timedOut: throw VaultError("\(mp) did not answer. Nothing was written.")
             case .value(let uuid): return uuid

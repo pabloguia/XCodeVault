@@ -133,10 +133,10 @@ public struct Scanner: Sendable {
     /// a test hang path, or a home symlink that resolves onto one. Resolving the symlink is itself
     /// bounded: a wedged target makes `realpath` stall too.
     public static func ioNeedsBound(_ path: String) -> Bool {
-        if path.hasPrefix("/Volumes/") || BoundedIO.shouldHang(path) { return true }
+        if path.hasPrefix("/Volumes/") || BoundedIO.shouldBound(path) { return true }
         switch BoundedIO.probe(path: path, timeout: BoundedIO.externalTimeout, { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }) {
         case .timedOut: return true
-        case .value(let resolved): return resolved.hasPrefix("/Volumes/") || BoundedIO.shouldHang(resolved)
+        case .value(let resolved): return resolved.hasPrefix("/Volumes/") || BoundedIO.shouldBound(resolved)
         }
     }
 

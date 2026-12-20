@@ -23,9 +23,35 @@ enum BoundedIO {
     /// Production leaves it nil. A child of the path hangs too.
     nonisolated(unsafe) static var hangPathForTesting: String?
 
-    static func shouldHang(_ path: String) -> Bool {
-        guard let hang = hangPathForTesting else { return false }
-        return path == hang || path.hasPrefix(hang.hasSuffix("/") ? hang : hang + "/")
+    /// Tests set this to a path that must take the bounded I/O branch and still answer, so the `.value` side of
+    /// each call site can be asserted without touching `/Volumes`. Production leaves it nil. A child of the path
+    /// is bound too. Hang wins when both are set: a hung probe never answers.
+    nonisolated(unsafe) static var boundPathForTesting: String?
+
+    static func shouldHang(_ path: String) -> Bool { matches(hangPathForTesting, path) }
+
+    /// True when a test asked for bounded I/O on this path, whether or not the probe hangs.
+    static func shouldBound(_ path: String) -> Bool { shouldHang(path) || matches(boundPathForTesting, path) }
+
+    private static func matches(_ root: String?, _ path: String) -> Bool {
+        guard let root else { return false }
+        if prefixMatch(path, root: root) { return true }
+        // `/var`, `/tmp`, and `/etc` are firmlinks to `/private/…`. `realpath` rewrites one form to
+        // the other; matching must not call it, because `realpath` can stall on a wedged volume.
+        let strippedRoot = withoutPrivatePrefix(root)
+        let strippedPath = withoutPrivatePrefix(path)
+        guard strippedRoot != root || strippedPath != path else { return false }
+        return prefixMatch(strippedPath, root: strippedRoot)
+    }
+
+    private static func prefixMatch(_ path: String, root: String) -> Bool {
+        path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+    }
+
+    private static func withoutPrivatePrefix(_ path: String) -> String {
+        if path == "/private" { return "/" }
+        if path.hasPrefix("/private/") { return String(path.dropFirst("/private".count)) }
+        return path
     }
 
     static func hangIfNeeded(_ path: String) {

@@ -71,7 +71,7 @@ extension MigrationEngine {
     public static func presence(of path: String) -> Presence {
         // A leftover copy lives on the vault. `lstat` of a wedged USB path does not return, and
         // `doctor`/`report` always ask this. A timeout is undetermined, never absent.
-        if path.hasPrefix("/Volumes/") || BoundedIO.shouldHang(path) {
+        if path.hasPrefix("/Volumes/") || BoundedIO.shouldBound(path) {
             switch BoundedIO.probe(path: path, timeout: BoundedIO.externalTimeout, { presenceUnbound(of: path) }) {
             case .timedOut: return .undetermined(code: ETIMEDOUT)
             case .value(let found): return found
