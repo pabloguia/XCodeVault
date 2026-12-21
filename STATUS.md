@@ -1,6 +1,6 @@
 # XCodeVault — Status
 
-_Last updated: 2026-12-20 (`0.3.0-rc.3` and the bounded vault I/O fix are on `main`). **The live sections are immediately below**: what is in flight, what is
+_Last updated: 2026-12-21 (`0.3.0-rc.3`, the bounded vault I/O fix, and the journal-isolation test fix are on `main`). **The live sections are immediately below**: what is in flight, what is
 blocked, and the next actions. Everything after them is an append-only chronological log, newest at
 the end — it is history, not instructions._
 
@@ -14,7 +14,7 @@ classification is in `docs/process/REVIEW-2026-09-17.md` §G12._
 
 ## In flight
 
-**Checked 2026-12-20 against `origin/main` (`d92d695`, after #82).** No open pull request. Product and helper-contract version `0.3.0-rc.3` (#81). Vault-path I/O is bounded so a wedged USB volume cannot hang doctor, report, or migration (#82). One open issue (#30; Part F still needs the operator at the Mac). The draft release `v0.3.0-rc.2` (2026-10-17) does not contain #68, #69, or the hang fix; Part F runs on `v0.3.0-rc.3` once that tag's CI-signed DMG exists, not on the October draft. ADR-0016 still keeps the helper out of a published release until Part F passes. The agent does not create the `v*` tag, approve `sign`, or publish the draft (runbook Parts D and F).
+**Checked 2026-12-21 against `origin/main` (`b8c6fd4`, after #84).** Product and helper-contract version `0.3.0-rc.3` (#81). Vault-path I/O is bounded so a wedged USB volume cannot hang doctor, report, or migration (#82). Unit tests that register a vault now pass an explicit journal, so they no longer append to the operator History (#84). One open issue (#30; Part F still needs the operator at the Mac). Open pull request: Dependabot #85 (`SonarSource/sonarqube-scan-action` 8.5.1 → 9.0.0); ADR-0020 leaves that merge to a person. The draft release `v0.3.0-rc.2` (2026-10-17) does not contain #68, #69, the hang fix, or #84; Part F runs on `v0.3.0-rc.3` once that tag's CI-signed DMG exists, not on the October draft. ADR-0016 still keeps the helper out of a published release until Part F passes. The agent does not create the `v*` tag, approve `sign`, or publish the draft (runbook Parts D and F).
 
 **Overnight 2026-10-30/31, unattended** (report: `.superpowers/sdd/RELATORIO-noite-2026-10-30.md`). Newest first:
 
@@ -36,9 +36,9 @@ accepted as option A), #61 (no `xcv-*` scratch left in `$TMPDIR`), #60 (E21), #5
 **What is left is the list below**, "Open items". The entries under "Merged, with open follow-ups" are kept verbatim as
 the record each item came from; an item in them that is not in "Open items" has been done (where, is said there).
 
-## Open items (checked against `main`, 2026-12-20)
+## Open items (checked against `main`, 2026-12-21)
 
-Every pending thing, in one place. Each line names where it was recorded. `0.3.0-rc.3` and the hang fix are on `main`.
+Every pending thing, in one place. Each line names where it was recorded. `0.3.0-rc.3`, the hang fix, and #84 are on `main`.
 
 **Needs the operator at the Mac**
 
@@ -393,6 +393,14 @@ review" or "never run" describe the entry when it was written; the merge is the 
   passphrase). Left here rather than deleted because the line above it is the reason it was blocked.
 
 ## Next three actions
+
+**2026-12-21:**
+
+1. **The operator tags `v0.3.0-rc.3` from current `main`, approves `sign`, and runs Part F** on that DMG: `createVaultDirectory` on a scratch disk image (never a drive with data), `enableOwnership` again, an update over an older daemon, and an uninstall. ADR-0016 keeps the helper out of a published release until those pass. Do not publish the candidate. The draft `v0.3.0-rc.2` from 2026-10-17 does not contain #68, #69, #82, or #84.
+2. **The manual real-window checks** (Open items, item 2). Needs the operator at the Mac.
+3. **pt-BR, read by the operator.** es, ja and zh-Hans stay `needs_review`. E21's open edges stay optional; nothing decides on them.
+
+_Superseded 2026-12-21 by the list above; kept as written:_
 
 **2026-12-20:**
 
@@ -3823,3 +3831,7 @@ cut from current `main` (the October `v0.3.0-rc.2` draft predates #68 and #69). 
 SECURITY_MODEL now say what H18 measured (`enableOwnership` live, 2026-10-07) and what is still unpublished. Part F
 (#30), the real-window checks, and the operator's pt-BR review remain. ADR-0016 still keeps the helper out of a
 published release until Part F passes. The candidate is not to be published.
+
+## 2026-12-21 — tests no longer write the operator journal
+
+`main` is at `b8c6fd4` (#84). Coverage tests for bounded I/O called `VaultRegistry.register` without `journal:`, so eight `registered vault volume VAULT (U-cov)` lines landed in `~/Library/Application Support/XCodeVault/journal.jsonl` on 2026-12-20. Those call sites now pass a temp journal, and a suite scan fails if a mutating vault test omits an isolated journal. The eight lines already in the operator History were left in place. Part F (#30), the remaining real-window checks, and the operator's translation review are unchanged. Dependabot opened #85 the same day (Sonar scan action major); ADR-0020 leaves that merge to a person.
