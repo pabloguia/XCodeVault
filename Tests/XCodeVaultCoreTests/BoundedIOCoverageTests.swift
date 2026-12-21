@@ -417,7 +417,9 @@ final class BoundedIOCoverageTests: XCTestCase {
         bind(t.path)
         defer { unbind() }
         let registry = VaultRegistry(url: URL(fileURLWithPath: t.path + "/volumes.json"))
-        let registered = try registry.register(volume(t.path), isMountPoint: { _ in true }, volumeUUID: { _ in "U-cov" }, host: { "mac1" })
+        let registered = try registry.register(
+            volume(t.path), journal: Journal(url: URL(fileURLWithPath: t.path + "/j.jsonl")),
+            isMountPoint: { _ in true }, volumeUUID: { _ in "U-cov" }, host: { "mac1" })
         XCTAssertEqual(registered.volumeUUID, "U-cov")
         XCTAssertTrue(FileManager.default.fileExists(atPath: t.path + "/XCodeVault/" + VaultVolume.sentinelName))
     }
