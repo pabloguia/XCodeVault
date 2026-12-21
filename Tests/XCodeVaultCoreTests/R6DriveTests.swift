@@ -242,7 +242,10 @@ final class R6DriveTests: XCTestCase {
         XCTAssertTrue(VolumeQualification.evaluate(smb).blockers.contains { $0.contains("network volume") })
         for t in ["nfs", "afpfs", "webdav", "SMBFS"] { XCTAssertTrue(Volume.isNetworkFilesystem(t), t) }
         XCTAssertFalse(Volume.isNetworkFilesystem("apfs"))
-        XCTAssertThrowsError(try DriveRegistration.useDrive(smb, registry: VaultRegistry(url: URL(fileURLWithPath: "/nonexistent/v.json"))))
+        XCTAssertThrowsError(
+            try DriveRegistration.useDrive(
+                smb, registry: VaultRegistry(url: URL(fileURLWithPath: "/nonexistent/v.json")),
+                journal: Journal(url: URL(fileURLWithPath: "/nonexistent/j.jsonl"))))
     }
 
     func testNetworkFolderIsRefusedAsADestination() {

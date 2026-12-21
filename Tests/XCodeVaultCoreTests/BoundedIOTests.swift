@@ -214,7 +214,10 @@ final class BoundedIOTests: XCTestCase {
             isWritable: true, ownersEnabled: true, totalBytes: 10, freeBytes: 5, isBootVolume: false)
         let registry = VaultRegistry(url: URL(fileURLWithPath: t.path + "/volumes.json"))
         let started = Date()
-        XCTAssertThrowsError(try registry.register(vol, isMountPoint: { _ in true }, volumeUUID: { _ in "U-reg" }, host: { "mac1" }))
+        XCTAssertThrowsError(
+            try registry.register(
+                vol, journal: Journal(url: URL(fileURLWithPath: t.path + "/j.jsonl")),
+                isMountPoint: { _ in true }, volumeUUID: { _ in "U-reg" }, host: { "mac1" }))
         XCTAssertLessThan(Date().timeIntervalSince(started), 2)
         XCTAssertFalse(FileManager.default.fileExists(atPath: t.path + "/XCodeVault"))
     }
@@ -236,7 +239,10 @@ final class BoundedIOTests: XCTestCase {
         let registryURL = t.path + "/volumes.json"
         let registry = VaultRegistry(url: URL(fileURLWithPath: registryURL))
         let started = Date()
-        XCTAssertThrowsError(try registry.register(vol, isMountPoint: { _ in true }, volumeUUID: { _ in "U-sent" }, host: { "mac1" }))
+        XCTAssertThrowsError(
+            try registry.register(
+                vol, journal: Journal(url: URL(fileURLWithPath: t.path + "/j.jsonl")),
+                isMountPoint: { _ in true }, volumeUUID: { _ in "U-sent" }, host: { "mac1" }))
         XCTAssertLessThan(Date().timeIntervalSince(started), 2)
         XCTAssertFalse(FileManager.default.fileExists(atPath: registryURL), "a sentinel timeout must not register the volume")
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir), "the pre-existing folder is left alone")
